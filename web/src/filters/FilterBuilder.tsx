@@ -5,6 +5,7 @@ import { useSessionScope } from '../desktop/context';
 import { Picker, type Choice } from '../taxonomy/Picker';
 import { ErrorBanner } from '../components';
 import { priorities, type Bootstrap, type Session } from '../types';
+import { IssueExport } from '../issues/IssueExport';
 import { defaultPredicate, fieldLabels, fields, isDateField, operatorLabels, operators, predicateCount, validateView, type FilterField, type FilterNode, type FilterValue, type Predicate, type StructuredView } from './model';
 import './filters.css';
 
@@ -29,6 +30,7 @@ export function FilterBuilder({ workspaceId, data, session, initial, active, rep
       {(!draft.filter || draft.filter.kind === 'predicate') && <button type="button" className="button compact" disabled={count >= 50} onClick={add}><Plus aria-hidden="true"/>Add condition</button>}
       <div className="structured-filter-display"><label className="field">Layout<select value={draft.layout} onChange={event => setDraft(value => ({ ...value, layout: event.target.value as StructuredView['layout'], limit: event.target.value === 'board' ? Math.min(value.limit, 50) : value.limit }))}><option value="list">List</option><option value="board">Board</option></select></label><label className="field">Order<select value={draft.sort} onChange={event => setDraft(value => ({ ...value, sort: event.target.value as StructuredView['sort'] }))}><option value="created">Newest first</option><option value="priority">Priority, unset last</option><option value="manual" disabled={!draft.team_id || draft.archived || !!data.teams.find(team => team.id === draft.team_id)?.archived_at}>Manual order within status</option></select></label></div>
       {error && <p className="filter-validation" role="alert">{error}</p>}
+      <div className="filter-builder-export"><IssueExport workspaceId={workspaceId} session={session} view={initial} disabled={repair}/></div>
       <footer><span>{count} / 50 conditions</span><button type="button" className="quiet" onClick={() => update(null)}>Remove all conditions</button>{active && <button type="button" className="quiet" onClick={clear}>Clear advanced settings</button>}<button type="submit" className="button primary compact" disabled={!!error}>Apply filters</button></footer>
     </form>}
   </details>;
