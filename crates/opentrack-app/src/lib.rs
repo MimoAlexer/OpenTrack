@@ -18,7 +18,11 @@ pub use attachments::{
 };
 mod comments;
 pub mod consumer;
+mod diagnostics;
 mod documents;
+pub use diagnostics::{
+    DiagnosticCheck, DiagnosticCounts, DiagnosticMarker, DiagnosticMigrations, WorkspaceDiagnostics,
+};
 mod graph;
 mod identity;
 mod invitations;
@@ -273,6 +277,6 @@ pub fn secret_matches(left: &str, right: &str) -> bool {
     use subtle::ConstantTimeEq;
     digest(left.as_bytes())
         .as_bytes()
-        .ct_eq(digest(right.as_bytes()).as_bytes())
+        .ct_eq(digest(right.as_bytes()))
         .into()
 }
