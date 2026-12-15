@@ -26,7 +26,39 @@ pub async fn list_issue_query(
     cursor: Option<IssueListCursor>,
     structured: Option<(&IssueFilterNode, &IssueQueryContext)>,
 ) -> Result<Vec<Issue>, sqlx::Error> {
-    let mut query = build_issue_query(workspace, user, filter, cursor, structured)?;
+    list_issue_query_limit(
+        tx,
+        workspace,
+        user,
+        filter,
+        cursor,
+        structured,
+        filter.limit.unwrap_or(50) + 1,
+    )
+    .await
+}
+
+/// Same authorized selection as `list_issue_query`, with an explicit row bound
+/// for bounded exports and previews. Callers must still validate their own
+/// export row cap before calling this function.
+pub async fn list_issue_query_limit(
+    tx: &mut Tx,
+    workspace: Uuid,
+    user: Uuid,
+    filter: &IssueFilter,
+    cursor: Option<IssueListCursor>,
+    structured: Option<(&IssueFilterNode, &IssueQueryContext)>,
+    row_limit: i64,
+) -> Result<Vec<Issue>, sqlx::Error> {
+    let mut query = build_issue_query(
+        ISSUE_SELECT,
+        workspace,
+        user,
+        filter,
+        cursor,
+        structured,
+        row_limit,
+    )?;
     let rows = query
         .build_query_scalar::<Value>()
         .fetch_all(&mut **tx)
@@ -34,14 +66,45 @@ pub async fn list_issue_query(
     rows.into_iter().map(issue_from).collect()
 }
 
-fn build_issue_query(
+/// Bounded preview projection: count matches without loading issue bodies.
+/// Callers validate the hard export cap before requesting `row_limit`.
+pub async fn list_issue_query_ids(
+    tx: &mut Tx,
     workspace: Uuid,
     user: Uuid,
     filter: &IssueFilter,
     cursor: Option<IssueListCursor>,
     structured: Option<(&IssueFilterNode, &IssueQueryContext)>,
+    row_limit: i64,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let mut query = build_issue_query(
+        "SELECT i.id FROM issues i JOIN teams t ON t.workspace_id=i.workspace_id AND t.id=i.team_id ",
+        workspace,
+        user,
+        filter,
+        cursor,
+        structured,
+        row_limit,
+    )?;
+    query
+        .build_query_scalar::<Uuid>()
+        .fetch_all(&mut **tx)
+        .await
+}
+
+fn build_issue_query(
+    select: &str,
+    workspace: Uuid,
+    user: Uuid,
+    filter: &IssueFilter,
+    cursor: Option<IssueListCursor>,
+    structured: Option<(&IssueFilterNode, &IssueQueryContext)>,
+    row_limit: i64,
 ) -> Result<QueryBuilder<Postgres>, sqlx::Error> {
     filter.validate().map_err(|_| invalid())?;
+    if row_limit < 1 {
+        return Err(invalid());
+    }
     if let Some((node, _)) = structured {
         node.validate().map_err(|_| invalid())?;
     }
@@ -53,7 +116,7 @@ fn build_issue_query(
             "Issue cursor kind does not match its ordering".into(),
         ));
     }
-    let mut query = QueryBuilder::<Postgres>::new(ISSUE_SELECT);
+    let mut query = QueryBuilder::<Postgres>::new(select);
     if manual {
         query.push(" JOIN workflow_statuses s ON s.workspace_id=i.workspace_id AND s.team_id=i.team_id AND s.id=i.status_id ");
     }
@@ -179,9 +242,7 @@ fn build_issue_query(
         }
         _ => return Err(invalid()),
     }
-    query
-        .push(" LIMIT ")
-        .push_bind(filter.limit.unwrap_or(50) + 1);
+    query.push(" LIMIT ").push_bind(row_limit);
     Ok(query)
 }
 
@@ -517,11 +578,13 @@ mod tests {
         let mut clock = context();
         clock.timezone = "untrusted timezone '; --".into();
         let mut query = build_issue_query(
+            ISSUE_SELECT,
             Uuid::new_v4(),
             Uuid::new_v4(),
             &filter,
             None,
             Some((&predicate, &clock)),
+            51,
         )
         .unwrap();
         let sql = query.sql();
@@ -542,11 +605,13 @@ mod tests {
             ]}
         ]}));
         let query = build_issue_query(
+            ISSUE_SELECT,
             Uuid::new_v4(),
             Uuid::new_v4(),
             &IssueFilter::default(),
             None,
             Some((&predicate, &context())),
+            51,
         )
         .unwrap();
         let sql = query.into_string();
@@ -565,11 +630,13 @@ mod tests {
         ] {
             assert!(
                 build_issue_query(
+                    ISSUE_SELECT,
                     Uuid::new_v4(),
                     Uuid::new_v4(),
                     &IssueFilter::default(),
                     None,
-                    Some((&predicate, &context()))
+                    Some((&predicate, &context())),
+                    51
                 )
                 .is_err()
             );
@@ -585,11 +652,24 @@ mod tests {
             sort: Some("manual".into()),
             ..IssueFilter::default()
         };
-        assert!(build_issue_query(id, id, &manual, Some(standard), None).is_err());
+        assert!(
+            build_issue_query(ISSUE_SELECT, id, id, &manual, Some(standard), None, 51).is_err()
+        );
         let rank = IssueListCursor::Manual(1, 0, id, "0;SELECT 1".into(), id);
-        assert!(build_issue_query(id, id, &IssueFilter::default(), Some(rank), None).is_err());
+        assert!(
+            build_issue_query(
+                ISSUE_SELECT,
+                id,
+                id,
+                &IssueFilter::default(),
+                Some(rank),
+                None,
+                51
+            )
+            .is_err()
+        );
         let rank = IssueListCursor::Manual(1, 0, id, "0;SELECT 1".into(), id);
-        let sql = build_issue_query(id, id, &manual, Some(rank), None)
+        let sql = build_issue_query(ISSUE_SELECT, id, id, &manual, Some(rank), None, 51)
             .unwrap()
             .into_string();
         assert!(!sql.contains("0;SELECT 1"));
@@ -617,11 +697,13 @@ mod tests {
                 .collect(),
         };
         let mut query = build_issue_query(
+            ISSUE_SELECT,
             Uuid::new_v4(),
             Uuid::new_v4(),
             &IssueFilter::default(),
             None,
             Some((&predicate, &context())),
+            51,
         )
         .unwrap();
         assert!(
