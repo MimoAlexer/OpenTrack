@@ -259,7 +259,8 @@ async fn search_relevance_live_projection_and_acl() {
         let page = h.app.search(&b, w, query("nebula")).await.unwrap();
         assert_eq!(page.data.len(), 2);
         assert_eq!(page.data[0].id, title.id);
-        assert!(page.fuzzy_degraded);
+        assert!(!page.fuzzy_degraded);
+        assert!(page.notice.is_none());
         let mut paged = query("nebula");
         paged.query.limit = 1;
         let first = h.app.search(&b, w, paged.clone()).await.unwrap();
@@ -648,6 +649,257 @@ async fn review_definitions_require_executable_timezones_and_legacy_state_is_rep
         let repaired=h.app.update_discovery(&a,w,current.id,&stale.etag,"valid-zone-repair",d).await.unwrap();assert!(repaired.repair_required.is_none());
         h.app.execute_discovery(&a,w,current.id,None).await.unwrap();
     }).await;
+    h.cleanup().await;
+    if let Err(error) = result {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_fuzzy_title_fallback_hits_typos_with_acl_filters_and_bounds() {
+    let h = Harness::new().await;
+    let copy = h.clone();
+    let result = tokio::spawn(async move {
+        let h = &copy;
+        let (a, w, t) = setup(h).await;
+        let b = person(h, &a, w, "member").await;
+        let other_team = team(h, &a, w, false).await;
+        let hidden_team = team(h, &a, w, true).await;
+        let title = issue(h, &a, w, t, json!({"title":"Nebula migration"})).await;
+        let second = issue(h, &a, w, t, json!({"title":"Nebula notes"})).await;
+        let hidden = issue(
+            h,
+            &a,
+            w,
+            hidden_team,
+            json!({"title":"Nebula secret migration"}),
+        )
+        .await;
+        let project = h
+            .app
+            .create_project(
+                &a,
+                w,
+                t,
+                "fuzzy-project-create",
+                req(json!({"name":"Nebula project"})),
+            )
+            .await
+            .unwrap();
+        let issue_query = |q: &str| {
+            req::<SearchRequest>(
+                json!({"query":{"version":1,"filter":null,"q":q},"types":["issue"]}),
+            )
+        };
+        let ids = |page: &SearchPage| {
+            let mut ids = page.data.iter().map(|hit| hit.id).collect::<Vec<_>>();
+            ids.sort();
+            ids
+        };
+        let mut expected = vec![title.id, second.id];
+        expected.sort();
+
+        // Normal full-text search still wins when it finds matches.
+        let normal = h.app.search(&b, w, issue_query("nebula")).await.unwrap();
+        assert_eq!(ids(&normal), expected);
+        assert!(!normal.fuzzy_degraded);
+        assert!(normal.notice.is_none());
+
+        // A typo that full-text search misses reaches only visible issue titles.
+        let typo = h.app.search(&b, w, issue_query("nebla")).await.unwrap();
+        assert_eq!(ids(&typo), expected);
+        assert_ne!(typo.data[0].id, hidden.id);
+        assert!(!typo.fuzzy_degraded);
+        assert!(typo.notice.is_none());
+
+        // A genuine miss stays empty without hiding an unavailable fallback.
+        let miss = h.app.search(&b, w, issue_query("quasarzz")).await.unwrap();
+        assert!(miss.data.is_empty());
+        assert!(!miss.fuzzy_degraded);
+        assert!(miss.notice.is_none());
+
+        // Projects and mixed entity searches only fuzzy-match issue titles.
+        let project_query = req::<SearchRequest>(
+            json!({"query":{"version":1,"filter":null,"q":"nebla"},"types":["project"]}),
+        );
+        assert!(
+            h.app
+                .search(&b, w, project_query)
+                .await
+                .unwrap()
+                .data
+                .is_empty()
+        );
+        let mixed_query = req::<SearchRequest>(
+            json!({"query":{"version":1,"filter":null,"q":"nebla"},"types":["issue","project"]}),
+        );
+        let mixed = h.app.search(&b, w, mixed_query).await.unwrap();
+        assert_eq!(ids(&mixed), expected);
+        assert!(mixed.data.iter().all(|hit| hit.id != project.id));
+
+        // Keyset cursors paginate the bounded fallback deterministically.
+        let mut paged = issue_query("nebla");
+        paged.query.limit = 1;
+        let first = h.app.search(&b, w, paged.clone()).await.unwrap();
+        assert_eq!(first.data.len(), 1);
+        assert!(first.has_more);
+        paged.query.cursor = first.next_cursor;
+        let second_page = h.app.search(&b, w, paged).await.unwrap();
+        assert_eq!(second_page.data.len(), 1);
+        assert!(!second_page.has_more);
+        assert_ne!(first.data[0].id, second_page.data[0].id);
+
+        // Explicit team and structured filters are preserved by the fallback.
+        let mut team_query = issue_query("nebla");
+        team_query.query.team_id = Some(other_team);
+        assert!(
+            h.app
+                .search(&b, w, team_query)
+                .await
+                .unwrap()
+                .data
+                .is_empty()
+        );
+        let mut included = issue_query("nebla");
+        included.query.filter = Some(req(
+            json!({"kind":"predicate","field":"team","op":"in","values":[t]}),
+        ));
+        assert_eq!(ids(&h.app.search(&b, w, included).await.unwrap()), expected);
+        let mut excluded = issue_query("nebla");
+        excluded.query.filter = Some(req(
+            json!({"kind":"predicate","field":"team","op":"not_in","values":[t]}),
+        ));
+        assert!(h.app.search(&b, w, excluded).await.unwrap().data.is_empty());
+
+        // Private team titles stay hidden until current membership grants access.
+        grant(h, &a, w, hidden_team, b.user.id).await;
+        let granted = h.app.search(&b, w, issue_query("nebla")).await.unwrap();
+        assert!(granted.data.iter().any(|hit| hit.id == hidden.id));
+        let mut hidden_filter = issue_query("nebla");
+        hidden_filter.query.filter = Some(req(
+            json!({"kind":"predicate","field":"team","op":"not_in","values":[t]}),
+        ));
+        assert_eq!(
+            h.app
+                .search(&b, w, hidden_filter)
+                .await
+                .unwrap()
+                .data
+                .iter()
+                .map(|hit| hit.id)
+                .collect::<Vec<_>>(),
+            vec![hidden.id]
+        );
+    })
+    .await;
+    h.cleanup().await;
+    if let Err(error) = result {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_fuzzy_fallback_degrades_without_index_and_after_upgrade() {
+    let h = Harness::with_version(5, 37).await;
+    let copy = h.clone();
+    let result = tokio::spawn(async move {
+        let h = &copy;
+        let (a, w, t) = setup(h).await;
+        let issue = issue(h, &a, w, t, json!({"title":"Nebula migration"})).await;
+        let query = |q: &str| {
+            req::<SearchRequest>(
+                json!({"query":{"version":1,"filter":null,"q":q},"types":["issue"]}),
+            )
+        };
+
+        // Migration 0038 is absent: exact/FTS works, fallback is honestly off.
+        let off = h.app.search(&a, w, query("nebla")).await.unwrap();
+        assert!(off.data.is_empty());
+        assert!(off.fuzzy_degraded);
+        assert!(off.notice.as_deref().is_some_and(|notice| notice.contains("Fuzzy")));
+        let exact = h.app.search(&a, w, query(&issue.key)).await.unwrap();
+        assert_eq!(exact.data[0].id, issue.id);
+        assert!(exact.fuzzy_degraded);
+        assert!(exact.notice.is_some());
+
+        store::MIGRATOR.run(&h.owner).await.unwrap();
+        let index_exists: bool = sqlx::query_scalar(
+            "SELECT to_regclass('issues_title_trgm') IS NOT NULL",
+        )
+        .fetch_one(&h.owner)
+        .await
+        .unwrap();
+        assert!(index_exists);
+        let privilege: bool = sqlx::query_scalar(
+            "SELECT has_schema_privilege(current_user,'opentrack_trgm','USAGE') AND NOT has_schema_privilege(current_user,'opentrack_trgm','CREATE')",
+        )
+        .fetch_one(&h.app.pool)
+        .await
+        .unwrap();
+        assert!(privilege);
+        let hit = h.app.search(&a, w, query("nebla")).await.unwrap();
+        assert_eq!(hit.data[0].id, issue.id);
+        assert!(!hit.fuzzy_degraded);
+        assert!(hit.notice.is_none());
+
+        // Removing the rebuildable index keeps exact/FTS usable and notices the degradation.
+        sqlx::query("DROP INDEX issues_title_trgm").execute(&h.owner).await.unwrap();
+        let degraded = h.app.search(&a, w, query("nebla")).await.unwrap();
+        assert!(degraded.data.is_empty());
+        assert!(degraded.fuzzy_degraded);
+        assert!(degraded.notice.as_deref().is_some_and(|notice| notice.contains("Fuzzy")));
+        let exact = h.app.search(&a, w, query(&issue.key)).await.unwrap();
+        assert_eq!(exact.data[0].id, issue.id);
+        assert!(exact.fuzzy_degraded);
+    })
+    .await;
+    h.cleanup().await;
+    if let Err(error) = result {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_fuzzy_fallback_respects_statement_timeout() {
+    let h = Harness::new().await;
+    let copy = h.clone();
+    let result = tokio::spawn(async move {
+        let h = &copy;
+        let (a, w, t) = setup(h).await;
+        let issue = issue(h, &a, w, t, json!({"title":"Nebula migration"})).await;
+        let mut lock = h.owner.begin().await.unwrap();
+        sqlx::query("LOCK TABLE issues IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let timed_out = h
+            .app
+            .search(
+                &a,
+                w,
+                req::<SearchRequest>(
+                    json!({"query":{"version":1,"filter":null,"q":"nebla"},"types":["issue"]}),
+                ),
+            )
+            .await;
+        assert!(matches!(timed_out, Err(Error::Unavailable)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        lock.rollback().await.unwrap();
+        let exact = h
+            .app
+            .search(
+                &a,
+                w,
+                req::<SearchRequest>(
+                    json!({"query":{"version":1,"filter":null,"q":issue.key},"types":["issue"]}),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(exact.data[0].id, issue.id);
+    })
+    .await;
     h.cleanup().await;
     if let Err(error) = result {
         std::panic::resume_unwind(error.into_panic());
