@@ -277,6 +277,6 @@ pub fn secret_matches(left: &str, right: &str) -> bool {
     use subtle::ConstantTimeEq;
     digest(left.as_bytes())
         .as_bytes()
-        .ct_eq(digest(right.as_bytes()))
+        .ct_eq(digest(right.as_bytes()).as_bytes())
         .into()
 }
