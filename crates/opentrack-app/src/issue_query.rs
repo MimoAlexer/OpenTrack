@@ -78,7 +78,7 @@ pub(crate) async fn validate_targets(
                 "SELECT count(*) FROM projects p JOIN teams t ON t.workspace_id=p.workspace_id AND t.id=p.team_id WHERE p.workspace_id=$1 AND p.id=ANY($2) AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=$3))"
             }
             IssueQueryField::Cycle => {
-                "SELECT count(*) FROM cycles c JOIN teams t ON t.workspace_id=c.workspace_id AND t.id=c.team_id WHERE c.workspace_id=$1 AND c.id=ANY($2) AND c.deleted_at IS NULL AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.team_id AND tm.team_id=t.id AND tm.user_id=$3))"
+                "SELECT count(*) FROM cycles c JOIN teams t ON t.workspace_id=c.workspace_id AND t.id=c.team_id WHERE c.workspace_id=$1 AND c.id=ANY($2) AND c.deleted_at IS NULL AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=$3))"
             }
             IssueQueryField::Label => {
                 "SELECT count(*) FROM labels l LEFT JOIN teams t ON t.workspace_id=l.workspace_id AND t.id=l.team_id WHERE l.workspace_id=$1 AND l.id=ANY($2) AND (l.team_id IS NULL OR NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=$3))"
@@ -275,7 +275,7 @@ impl App {
     }
 }
 
-pub(crate) mod export {
+mod export {
     use crate::issue_query::{query_clock, validate_targets};
     use crate::{App, db_error, issue_ordering};
     use chrono::SecondsFormat;
