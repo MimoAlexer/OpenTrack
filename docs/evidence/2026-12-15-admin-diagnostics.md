@@ -2,6 +2,8 @@
 
 Scope: read-only workspace diagnostics for workspace owners/admins. This increment adds the bounded diagnostics endpoint and a minimal settings view without operator actions or writes.
 
+> Review follow-up (18 December 2026): MimoAlexer's review requested registering the new diagnostics route in the API contract and regenerating the committed snapshots. That change and its checks are recorded in `docs/evidence/2026-12-18-batch-1-review-fixes.md`. Statements below about contract exposure being excluded describe the original 15 December slice only.
+
 ## Implemented
 
 - Added `GET /api/v1/workspaces/{w}/diagnostics` to the real router. Authorization uses the existing `App::scoped` workspace/session lookup (non-members get `404`, matching other workspace routes, and revoked sessions fail closed) plus the existing `lifecycle::manager` role check (`owner`/`admin`); other members get `403`.

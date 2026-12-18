@@ -24,11 +24,13 @@ Please do not merge this branch before you have reviewed it. Nothing in this bra
    - `crates/opentrack-store/src/issue_query.rs` — bounded id-only selection for preview/export and ACL-safe lookups.
    - `crates/opentrack-app/src/issue_query.rs` — export service and bounded request/limit behaviour.
    - `crates/opentrack-api/src/issue_query.rs` — `POST /api/v1/workspaces/{w}/issues/export/preview` and `POST /api/v1/workspaces/{w}/issues/export`; body-only parsing, CSRF/Origin and response headers.
-   - `web/src/issues/IssueExport.tsx` — minimal preview/download trigger in the advanced-filter panel.
+   - `web/src/issues/IssueExport.tsx` — minimal preview/download trigger in the advanced-filter panel; cancels and ignores stale responses and side effects by workspace, view and active request generation.
+   - `web/src/issues/IssueExport.test.tsx` — preview/download flow, hard limit, deferred-response race (B resolves before stale A) and stale rejection/finally after a workspace switch.
+   - `crates/opentrack-api/src/contract.rs` — registers the CSV preview/export and admin diagnostics routes in the public OpenAPI paths with distinct operation IDs and a contract unit test.
    - `crates/opentrack-api/tests/issue_export_contract.rs` — mapping/quoting/formula, filters, private-team ACL, hard 1000-row limit and invalid/CSRF/URL transport cases.
 5. **#44 Admin diagnostics**
-   - `crates/opentrack-app/src/diagnostics.rs` — typed bounded payload, authorization check, seven independent probes, 1000 ms probe timeouts, safe failure status lines and redaction.
-   - `crates/opentrack-api/src/management.rs` — `GET /api/v1/workspaces/{w}/diagnostics` handler and route.
+   - `crates/opentrack-app/src/diagnostics.rs` — typed bounded payload with `utoipa::ToSchema` wire schemas, authorization check, seven independent probes, 1000 ms probe timeouts, safe failure status lines and redaction.
+   - `crates/opentrack-api/src/management.rs` — `GET /api/v1/workspaces/{w}/diagnostics` handler, route and contract annotation (operation ID `workspace_diagnostics`).
    - `crates/opentrack-app/src/lib.rs` — existing `scoped` workspace/session lookup reused by diagnostics (no auth shortcut).
    - `crates/opentrack-api/tests/admin_diagnostics_contract.rs` — admin/owner access, non-admin 403, foreign workspace 404, private-team count isolation, bounded markers, no secrets and failed-probe status line.
    - `web/src/settings/DiagnosticsSettings.tsx` — read-only view, refresh and error handling.
@@ -65,6 +67,8 @@ export OPENTRACK_WORKER_DATABASE_URL="$OPENTRACK_TEST_WORKER_DATABASE_URL"
 export OPENTRACK_ENVIRONMENT=test
 
 cargo fmt --all -- --check
+cargo test -p opentrack-api --lib --locked
+cargo clippy -p opentrack-api -p opentrack-app --all-targets --locked -- -D warnings
 cargo test -p opentrack-domain export --locked
 cargo test -p opentrack-store --lib --locked
 cargo test -p opentrack-api --test admin_diagnostics_contract --test issue_export_contract --test issue_query_contract --test discovery_contract --locked
@@ -75,6 +79,8 @@ cargo test -p opentrack-app --test cycles_races cycle_index_extension_does_not_e
 npm --prefix web test
 npm --prefix web run typecheck
 npm --prefix web run build
+npm --prefix scripts/contracts ci --no-audit --no-fund
+scripts/generate-contracts.sh --check
 ```
 
 All test suites must use `_test` databases; the contract harnesses create and drop isolated schemas. Do not point them at development data.
@@ -106,6 +112,7 @@ Use a disposable workspace or the local development data. Do not merge before re
 3. Inspect the file: UTF-8 without BOM, CRLF records, stable header, proper CSV quoting/doubled quotes, and an apostrophe prefix on cells whose first character is `=`, `+`, `-`, `@`, tab or carriage return. A result with no matching issues gives a header-only CSV.
 4. A workspace member must not see private-team issues they cannot access in the export or preview (private-team ACL applies to export and hidden status/team lookups).
 5. For the over-limit case, seed more than 1,000 matching issues in a disposable workspace (the automated `issue_export_contract` suite seeds this case) and run **Export CSV**. The preview must show `More than 1000 issues match. Narrow the filters before exporting.` and must not offer a download; the API refuses over-limit exports with `422 validation_failed` and returns no row data.
+6. With network throttling, start **Export CSV** for one filter, change a filter so the old preview is cleared, and start **Export CSV** again. When both responses finish (new before old), the newer preview must stay visible; a late old response, error or busy reset must not overwrite or clear it.
 
 ### 4. Diagnostics as admin and as a normal user
 
@@ -118,7 +125,7 @@ Use a disposable workspace or the local development data. Do not merge before re
 ## What you can ignore
 
 - `web/dist/`, `node_modules/`, `target/` and `work/` are local build/runtime artifacts, not review code.
-- The generated API snapshots `docs/api/openapi.json` and `web/src/generated/api.d.ts` are intentionally unchanged. The new CSV and diagnostics routes are not exposed there yet; this is listed as follow-up work in the PR description.
+- The generated API snapshots `docs/api/openapi.json` and `web/src/generated/api.d.ts` now include the CSV export and diagnostics routes. Do not hand-review the large generated diff; verify the three new paths, `IssueExportRequest`, `IssueExportPreview`, `IssueExportColumn`, `WorkspaceDiagnostics` and the nested `Diagnostic*` schemas, and the distinct operation IDs (`issue_export_preview`, `issue_export_csv`, `workspace_diagnostics`). `scripts/generate-contracts.sh --check` must pass.
 - `scripts/` and existing unrelated tests are not part of this branch; focus on the files listed above.
 - In commit history, `6135af9` only restores one unchanged chain in `crates/opentrack-app/src/lib.rs` after a split-commit transcription mistake.
 - Browser/Playwright and native desktop checks were not run locally in this environment; hosted CI or your local browser check owns those. A full `scripts/check.sh` run is recommended before merge, but the targeted suites above cover the changed areas.

@@ -2,6 +2,8 @@
 
 Scope: first bounded CSV export slice for issue #43 / F28-A4. This increment advances transfer formats without claiming the complete F28/M08-T01 acceptance criteria.
 
+> Review follow-up (18 December 2026): MimoAlexer's review requested registering the new CSV routes in the API contract, regenerating the committed snapshots and fixing the CSV preview stale-response race. Those changes and their checks are recorded in `docs/evidence/2026-12-18-batch-1-review-fixes.md`. Statements below about snapshots being excluded describe the original 15 December slice only.
+
 ## Implemented
 
 - Added `POST /api/v1/workspaces/{w}/issues/export/preview` and `POST /api/v1/workspaces/{w}/issues/export` to the real router. The generated public OpenAPI/TypeScript contract snapshots are not changed in this increment because the large generated snapshots could not be updated through the available GitHub commit path; exposing the new routes in the generated contract is noted for the next slice.
