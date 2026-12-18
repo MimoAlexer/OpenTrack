@@ -1735,6 +1735,122 @@
         ],
         "type": "object"
       },
+      "DiagnosticCheck": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "status",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "DiagnosticCounts": {
+        "properties": {
+          "issues": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "members": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "teams": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DiagnosticMarker": {
+        "properties": {
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "occurrences": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "last_seen_at"
+        ],
+        "type": "object"
+      },
+      "DiagnosticMigrations": {
+        "properties": {
+          "current_version": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failed": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "schema_current": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DiscoveryColumn": {
         "enum": [
           "key",
@@ -2485,6 +2601,122 @@
           "id",
           "display_name",
           "assignable"
+        ],
+        "type": "object"
+      },
+      "IssueExportColumn": {
+        "description": "The ordered CSV field mapping. The wire value is also the stable header.",
+        "enum": [
+          "id",
+          "key",
+          "team",
+          "title",
+          "description",
+          "status",
+          "priority",
+          "assignee",
+          "labels",
+          "estimate",
+          "due_date",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "string"
+      },
+      "IssueExportPreview": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/IssueExportColumn"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "Rows that would be exported. When `exceeds_limit` is true this is the\nhard limit, not the exact number of matching rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exceeds_limit": {
+            "type": "boolean"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "exceeds_limit",
+          "columns",
+          "headers"
+        ],
+        "type": "object"
+      },
+      "IssueExportRequest": {
+        "additionalProperties": false,
+        "description": "Export uses the same structured filter language as issue queries, but has\nno cursor or page size: the server applies the hard row limit.",
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/IssueExportColumn"
+            },
+            "type": "array"
+          },
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IssueFilterNode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "q": {
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "$ref": "#/components/schemas/IssueQuerySort"
+          },
+          "team_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "default": "UTC",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "filter"
         ],
         "type": "object"
       },
@@ -8501,6 +8733,64 @@
           "role",
           "version",
           "archived_at"
+        ],
+        "type": "object"
+      },
+      "WorkspaceDiagnostics": {
+        "description": "Fixed, bounded diagnostics payload. No field contains raw database errors.",
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticCheck"
+            },
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DiagnosticCounts"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "migrations": {
+            "$ref": "#/components/schemas/DiagnosticMigrations"
+          },
+          "open_problems": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticMarker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "recent_errors": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticMarker"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "generated_at",
+          "version",
+          "build",
+          "profile",
+          "checks",
+          "migrations",
+          "counts"
         ],
         "type": "object"
       },
@@ -28461,6 +28751,581 @@
         ]
       }
     },
+    "/api/v1/workspaces/{w}/diagnostics": {
+      "get": {
+        "description": "Read-only technical diagnostics for workspace owners and admins. Non-members receive 404 and other members receive 403; failed or timed-out probes are reported as unavailable with safe fixed details and no secrets, raw SQL errors or member data.",
+        "operationId": "workspace_diagnostics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "w",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceDiagnostics"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "bad_request",
+                  "detail": "The request path, query or JSON is invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Bad Request",
+                  "type": "/api/v1/problems/bad_request"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request path, query or JSON is invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unauthenticated",
+                  "detail": "Sign in to continue",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Unauthorized",
+                  "type": "/api/v1/problems/unauthenticated"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Sign in to continue",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "forbidden",
+                  "detail": "You do not have permission for this action",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Forbidden",
+                  "type": "/api/v1/problems/forbidden"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "You do not have permission for this action",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "not_found",
+                  "detail": "This item could not be found",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not Found",
+                  "type": "/api/v1/problems/not_found"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item could not be found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "method_not_allowed",
+                  "detail": "This HTTP method is not supported",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 405,
+                  "title": "Method Not Allowed",
+                  "type": "/api/v1/problems/method_not_allowed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HTTP method is not supported",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request_timeout",
+                  "detail": "The request exceeded its time limit",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 408,
+                  "title": "Request Timeout",
+                  "type": "/api/v1/problems/request_timeout"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request exceeded its time limit",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "conflict",
+                  "detail": "The command conflicts with current state",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 409,
+                  "title": "Conflict",
+                  "type": "/api/v1/problems/conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The command conflicts with current state",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "version_conflict",
+                  "detail": "This item changed since you opened it",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 412,
+                  "title": "Precondition Failed",
+                  "type": "/api/v1/problems/version_conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item changed since you opened it",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "payload_too_large",
+                  "detail": "The request body exceeds the allowed size",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Payload Too Large",
+                  "type": "/api/v1/problems/payload_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body exceeds the allowed size",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unsupported_media_type",
+                  "detail": "Send application/json",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 415,
+                  "title": "Unsupported Media Type",
+                  "type": "/api/v1/problems/unsupported_media_type"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Send application/json",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "validation_failed",
+                  "detail": "Request fields or types are invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Unprocessable Entity",
+                  "type": "/api/v1/problems/validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request fields or types are invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "precondition_required",
+                  "detail": "An If-Match version is required",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 428,
+                  "title": "Precondition Required",
+                  "type": "/api/v1/problems/precondition_required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An If-Match version is required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate_limited",
+                  "detail": "Too many attempts. Try again later",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Too Many Requests",
+                  "type": "/api/v1/problems/rate_limited"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts. Try again later",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds before retrying; do not automatically replay an ambiguous write.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "internal_error",
+                  "detail": "An internal error occurred",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal Server Error",
+                  "type": "/api/v1/problems/internal_error"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An internal error occurred",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "dependency_unavailable",
+                  "detail": "Service temporarily unavailable",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Service Unavailable",
+                  "type": "/api/v1/problems/dependency_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "super::management"
+        ]
+      }
+    },
     "/api/v1/workspaces/{w}/documents/{document}": {
       "get": {
         "operationId": "document",
@@ -37559,6 +38424,1215 @@
         },
         "tags": [
           "super::deletion"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{w}/issues/export": {
+      "post": {
+        "description": "Download a bounded UTF-8 CSV issue export using explicit ordered columns, RFC 4180 quoting and CRLF records. Leading formula characters are neutralized. Applies the same structured filters, sorting and private-team visibility as issue queries, rejects exports above the hard row limit with a clear message, and rejects URL query parameters.",
+        "operationId": "issue_export_csv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "w",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required with browser cookies and browser-only public flows; must match an allowed origin. Authenticated native bearer requests do not require it.",
+            "in": "header",
+            "name": "Origin",
+            "required": false,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV attachment with a stable header, UTF-8 encoding and CRLF records; no-store and nosniff apply",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "bad_request",
+                  "detail": "The request path, query or JSON is invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Bad Request",
+                  "type": "/api/v1/problems/bad_request"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request path, query or JSON is invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unauthenticated",
+                  "detail": "Sign in to continue",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Unauthorized",
+                  "type": "/api/v1/problems/unauthenticated"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Sign in to continue",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "forbidden",
+                  "detail": "You do not have permission for this action",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Forbidden",
+                  "type": "/api/v1/problems/forbidden"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "You do not have permission for this action",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "not_found",
+                  "detail": "This item could not be found",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not Found",
+                  "type": "/api/v1/problems/not_found"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item could not be found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "method_not_allowed",
+                  "detail": "This HTTP method is not supported",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 405,
+                  "title": "Method Not Allowed",
+                  "type": "/api/v1/problems/method_not_allowed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HTTP method is not supported",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request_timeout",
+                  "detail": "The request exceeded its time limit",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 408,
+                  "title": "Request Timeout",
+                  "type": "/api/v1/problems/request_timeout"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request exceeded its time limit",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "conflict",
+                  "detail": "The command conflicts with current state",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 409,
+                  "title": "Conflict",
+                  "type": "/api/v1/problems/conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The command conflicts with current state",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "version_conflict",
+                  "detail": "This item changed since you opened it",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 412,
+                  "title": "Precondition Failed",
+                  "type": "/api/v1/problems/version_conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item changed since you opened it",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "payload_too_large",
+                  "detail": "The request body exceeds the allowed size",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Payload Too Large",
+                  "type": "/api/v1/problems/payload_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body exceeds the allowed size",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unsupported_media_type",
+                  "detail": "Send application/json",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 415,
+                  "title": "Unsupported Media Type",
+                  "type": "/api/v1/problems/unsupported_media_type"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Send application/json",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "validation_failed",
+                  "detail": "Request fields or types are invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Unprocessable Entity",
+                  "type": "/api/v1/problems/validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request fields or types are invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "precondition_required",
+                  "detail": "An If-Match version is required",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 428,
+                  "title": "Precondition Required",
+                  "type": "/api/v1/problems/precondition_required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An If-Match version is required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate_limited",
+                  "detail": "Too many attempts. Try again later",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Too Many Requests",
+                  "type": "/api/v1/problems/rate_limited"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts. Try again later",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds before retrying; do not automatically replay an ambiguous write.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "internal_error",
+                  "detail": "An internal error occurred",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal Server Error",
+                  "type": "/api/v1/problems/internal_error"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An internal error occurred",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "dependency_unavailable",
+                  "detail": "Service temporarily unavailable",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Service Unavailable",
+                  "type": "/api/v1/problems/dependency_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          },
+          {
+            "nativeBearer": []
+          }
+        ],
+        "tags": [
+          "super::issue_query"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{w}/issues/export/preview": {
+      "post": {
+        "description": "Preview a bounded CSV issue export using the same structured filters, sorting and private-team visibility as issue queries. Send fields only in the JSON body; URL query parameters are rejected. Returns the capped row count, hard limit, overflow flag and resolved column headers without writing data.",
+        "operationId": "issue_export_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "w",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required with browser cookies and browser-only public flows; must match an allowed origin. Authenticated native bearer requests do not require it.",
+            "in": "header",
+            "name": "Origin",
+            "required": false,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueExportPreview"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "bad_request",
+                  "detail": "The request path, query or JSON is invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Bad Request",
+                  "type": "/api/v1/problems/bad_request"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request path, query or JSON is invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unauthenticated",
+                  "detail": "Sign in to continue",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Unauthorized",
+                  "type": "/api/v1/problems/unauthenticated"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Sign in to continue",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "forbidden",
+                  "detail": "You do not have permission for this action",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Forbidden",
+                  "type": "/api/v1/problems/forbidden"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "You do not have permission for this action",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "not_found",
+                  "detail": "This item could not be found",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not Found",
+                  "type": "/api/v1/problems/not_found"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item could not be found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "method_not_allowed",
+                  "detail": "This HTTP method is not supported",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 405,
+                  "title": "Method Not Allowed",
+                  "type": "/api/v1/problems/method_not_allowed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This HTTP method is not supported",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request_timeout",
+                  "detail": "The request exceeded its time limit",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 408,
+                  "title": "Request Timeout",
+                  "type": "/api/v1/problems/request_timeout"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request exceeded its time limit",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "conflict",
+                  "detail": "The command conflicts with current state",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 409,
+                  "title": "Conflict",
+                  "type": "/api/v1/problems/conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The command conflicts with current state",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "version_conflict",
+                  "detail": "This item changed since you opened it",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 412,
+                  "title": "Precondition Failed",
+                  "type": "/api/v1/problems/version_conflict"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This item changed since you opened it",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "payload_too_large",
+                  "detail": "The request body exceeds the allowed size",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Payload Too Large",
+                  "type": "/api/v1/problems/payload_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body exceeds the allowed size",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "unsupported_media_type",
+                  "detail": "Send application/json",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 415,
+                  "title": "Unsupported Media Type",
+                  "type": "/api/v1/problems/unsupported_media_type"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Send application/json",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "validation_failed",
+                  "detail": "Request fields or types are invalid",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Unprocessable Entity",
+                  "type": "/api/v1/problems/validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request fields or types are invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "precondition_required",
+                  "detail": "An If-Match version is required",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 428,
+                  "title": "Precondition Required",
+                  "type": "/api/v1/problems/precondition_required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An If-Match version is required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate_limited",
+                  "detail": "Too many attempts. Try again later",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Too Many Requests",
+                  "type": "/api/v1/problems/rate_limited"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts. Try again later",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds before retrying; do not automatically replay an ambiguous write.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "internal_error",
+                  "detail": "An internal error occurred",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal Server Error",
+                  "type": "/api/v1/problems/internal_error"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An internal error occurred",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "dependency_unavailable",
+                  "detail": "Service temporarily unavailable",
+                  "field_errors": [],
+                  "instance": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                  "request_id": "00000000-0000-4000-8000-000000000001",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Service Unavailable",
+                  "type": "/api/v1/problems/dependency_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          },
+          {
+            "nativeBearer": []
+          }
+        ],
+        "tags": [
+          "super::issue_query"
         ]
       }
     },
