@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage, request } from '../api';
 import type { StructuredView } from '../filters/model';
 import { sendRequest } from '../platform/transport';
@@ -35,7 +35,13 @@ export function issueExportBody(view: StructuredView): ExportRequest {
   };
 }
 
-async function downloadCsv(workspaceId: string, session: Session, body: ExportRequest) {
+async function downloadCsv(
+  workspaceId: string,
+  session: Session,
+  body: ExportRequest,
+  signal: AbortSignal,
+  active: () => boolean,
+) {
   const response = await sendRequest(`/workspaces/${workspaceId}/issues/export`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -45,6 +51,7 @@ async function downloadCsv(workspaceId: string, session: Session, body: ExportRe
       'X-CSRF-Token': session.csrf_token,
     },
     body: JSON.stringify(body),
+    signal,
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
@@ -58,6 +65,7 @@ async function downloadCsv(workspaceId: string, session: Session, body: ExportRe
     throw new Error('The server returned an unexpected export response.');
   }
   const blob = await response.blob();
+  if (!active()) return;
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -80,22 +88,56 @@ export function IssueExport({
   disabled?: boolean;
 }) {
   const viewKey = JSON.stringify(view);
+  const scopeKey = `${workspaceId}\n${viewKey}`;
   const [preview, setPreview] = useState<ExportPreview | null>(null);
   const [previewScope, setPreviewScope] = useState('');
   const [busy, setBusy] = useState<'preview' | 'download' | null>(null);
   const [error, setError] = useState('');
+  const scopeRef = useRef(scopeKey);
+  const generation = useRef(0);
+  const previewRead = useRef<AbortController | null>(null);
+  const downloadRead = useRef<AbortController | null>(null);
+  scopeRef.current = scopeKey;
 
   useEffect(() => {
+    generation.current += 1;
+    previewRead.current?.abort();
+    previewRead.current = null;
+    downloadRead.current?.abort();
+    downloadRead.current = null;
     setPreview(null);
     setPreviewScope('');
     setError('');
     setBusy(null);
-  }, [viewKey, workspaceId]);
+    return () => {
+      generation.current += 1;
+      previewRead.current?.abort();
+      previewRead.current = null;
+      downloadRead.current?.abort();
+      downloadRead.current = null;
+    };
+  }, [scopeKey]);
 
-  const current = previewScope === viewKey ? preview : null;
+  const current = previewScope === scopeKey ? preview : null;
+
+  function startOperation() {
+    const scope = scopeKey;
+    const controller = new AbortController();
+    const requestGeneration = ++generation.current;
+    return {
+      scope,
+      controller,
+      active: () =>
+        scopeRef.current === scope &&
+        generation.current === requestGeneration &&
+        !controller.signal.aborted,
+    };
+  }
 
   async function loadPreview() {
-    const scope = viewKey;
+    const op = startOperation();
+    previewRead.current?.abort();
+    previewRead.current = op.controller;
     setBusy('preview');
     setError('');
     try {
@@ -105,28 +147,46 @@ export function IssueExport({
           method: 'POST',
           csrf: session.csrf_token,
           body: issueExportBody(view),
+          signal: op.controller.signal,
         },
       );
+      if (!op.active()) return;
       setPreview(result);
-      setPreviewScope(scope);
+      setPreviewScope(op.scope);
     } catch (cause) {
+      if (!op.active()) return;
       setPreview(null);
       setPreviewScope('');
       setError(errorMessage(cause));
     } finally {
-      setBusy(null);
+      if (op.active()) {
+        previewRead.current = null;
+        setBusy(null);
+      }
     }
   }
 
   async function download() {
+    const op = startOperation();
+    downloadRead.current?.abort();
+    downloadRead.current = op.controller;
     setBusy('download');
     setError('');
     try {
-      await downloadCsv(workspaceId, session, issueExportBody(view));
+      await downloadCsv(
+        workspaceId,
+        session,
+        issueExportBody(view),
+        op.controller.signal,
+        op.active,
+      );
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (op.active()) setError(errorMessage(cause));
     } finally {
-      setBusy(null);
+      if (op.active()) {
+        downloadRead.current = null;
+        setBusy(null);
+      }
     }
   }
 

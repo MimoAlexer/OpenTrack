@@ -37,14 +37,32 @@ async function flush() {
     await new Promise(resolve => setTimeout(resolve, 5));
   });
 }
-async function render() {
-  await act(async () => root.render(<IssueExport workspaceId="workspace" session={session} view={view} />));
+async function render(target: { workspaceId?: string; view?: StructuredView } = {}) {
+  await act(async () => root.render(
+    <IssueExport
+      workspaceId={target.workspaceId ?? 'workspace'}
+      session={session}
+      view={target.view ?? view}
+    />,
+  ));
   await flush();
 }
 function button(text: string) {
   const value = [...container.querySelectorAll('button')].find(item => item.textContent === text);
   if (!value) throw new Error(`Missing button ${text}`);
   return value;
+}
+function previewResponse(count: number) {
+  return new Response(
+    JSON.stringify({ count, limit: 1000, exceeds_limit: false, columns: ['key'], headers: ['key'] }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 it('sends the current view without layout or paging and downloads after an exact preview', async () => {
@@ -113,4 +131,81 @@ it('explains the hard limit and does not offer a download above it', async () =>
   expect([...container.querySelectorAll('button')].map(item => item.textContent)).not.toContain(
     'Download CSV',
   );
+});
+
+it('keeps the new preview when the view changes and request B resolves before stale request A', async () => {
+  const first = deferred<Response>();
+  const second = deferred<Response>();
+  const requests: RequestInit[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url: string, init: RequestInit) => {
+      requests.push(init);
+      return requests.length === 1 ? first.promise : second.promise;
+    }),
+  );
+  const filtered: StructuredView = {
+    ...view,
+    filter: { kind: 'predicate', field: 'priority', op: 'eq', value: 2 },
+  };
+  await render();
+  await act(async () => button('Export CSV').click());
+  await flush();
+  expect(requests).toHaveLength(1);
+  expect(button('Checking export…').disabled).toBe(true);
+
+  await render({ view: filtered });
+  expect((requests[0].signal as AbortSignal).aborted).toBe(true);
+  await act(async () => button('Export CSV').click());
+  await flush();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].signal).not.toBe(requests[0].signal);
+  expect(button('Checking export…').disabled).toBe(true);
+
+  await act(async () => second.resolve(previewResponse(2)));
+  await flush();
+  expect(container.textContent).toContain('2 issues match the current filters.');
+  expect(button('Export CSV').disabled).toBe(false);
+
+  await act(async () => first.resolve(previewResponse(1)));
+  await flush();
+  expect(container.textContent).toContain('2 issues match the current filters.');
+  expect(container.textContent).not.toContain('1 issue matches');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(button('Export CSV').disabled).toBe(false);
+});
+
+it('ignores a stale rejection and stale finally after the workspace changes', async () => {
+  const first = deferred<Response>();
+  const second = deferred<Response>();
+  const requests: { url: string; init: RequestInit }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return requests.length === 1 ? first.promise : second.promise;
+    }),
+  );
+  await render();
+  await act(async () => button('Export CSV').click());
+  await flush();
+  expect(button('Checking export…').disabled).toBe(true);
+
+  await render({ workspaceId: 'other-workspace' });
+  expect((requests[0].init.signal as AbortSignal).aborted).toBe(true);
+  await act(async () => button('Export CSV').click());
+  await flush();
+  expect(requests[1].url).toBe('/api/v1/workspaces/other-workspace/issues/export/preview');
+  expect(button('Checking export…').disabled).toBe(true);
+
+  await act(async () => first.reject(new Error('stale preview failure')));
+  await flush();
+  expect(container.textContent).not.toContain('stale preview failure');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(button('Checking export…').disabled).toBe(true);
+
+  await act(async () => second.resolve(previewResponse(3)));
+  await flush();
+  expect(container.textContent).toContain('3 issues match the current filters.');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });
