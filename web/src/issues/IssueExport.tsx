@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { ApiError, errorMessage, request } from '../api';
+import { downloadIssueExport } from '../desktop/bridge';
 import type { StructuredView } from '../filters/model';
 import { sendRequest } from '../platform/transport';
 import type { Session } from '../types';
@@ -42,6 +44,11 @@ async function downloadCsv(
   signal: AbortSignal,
   active: () => boolean,
 ) {
+  if (isTauri()) {
+    if (!active()) return;
+    await downloadIssueExport({ workspace_id: workspaceId, body });
+    return;
+  }
   const response = await sendRequest(`/workspaces/${workspaceId}/issues/export`, {
     method: 'POST',
     credentials: 'same-origin',

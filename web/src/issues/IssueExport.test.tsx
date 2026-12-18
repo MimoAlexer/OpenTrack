@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { session } from '../filters/test-fixtures';
 import type { StructuredView } from '../filters/model';
+import { createNativeBridge, installAttachmentBridge } from '../desktop/bridge';
+import type { NativeInvoke, NativeListen } from '../desktop/types';
 import { IssueExport, issueExportBody } from './IssueExport';
 
 let container: HTMLDivElement;
@@ -208,4 +210,39 @@ it('ignores a stale rejection and stale finally after the workspace changes', as
   await flush();
   expect(container.textContent).toContain('3 issues match the current filters.');
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('uses the native export download broker instead of a browser blob on desktop', async () => {
+  vi.stubGlobal('isTauri', true);
+  const invoke = vi.fn(async (command: string) => {
+    if (command !== 'issue_export_download') throw new Error(`Unexpected command ${command}`);
+    return { saved: true, generation: '7' };
+  });
+  const release = installAttachmentBridge(
+    createNativeBridge(invoke as NativeInvoke, vi.fn() as unknown as NativeListen, () => '7'),
+  );
+  const fetchMock = vi.fn(async (url: string) => {
+    expect(url).toBe('/api/v1/workspaces/workspace/issues/export/preview');
+    return previewResponse(2);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const createObjectURL = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await render();
+    await act(async () => button('Export CSV').click());
+    await flush();
+    await act(async () => button('Download CSV').click());
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('issue_export_download', {
+      request: { expected_generation: '7', workspace_id: 'workspace', body: issueExportBody(view) },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    release();
+  }
 });

@@ -43,4 +43,18 @@ describe('native file bridge',()=>{
     const h=harness();h.invoke.mockResolvedValue({saved:false,generation:'7'});
     expect(await h.bridge.downloadAttachment({workspace_id:'w',attachment_id:'a',original_name:'design.txt'})).toEqual({saved:false});
   });
+  it('downloads CSV exports through the explicit command and ignores a stale result',async()=>{
+    const h=harness();
+    const body={version:1,filter:null,sort:'created',archived:false,timezone:'UTC'};
+    h.invoke.mockResolvedValue({saved:true,generation:'7'});
+    expect(await h.bridge.downloadIssueExport({workspace_id:'w',body})).toEqual({saved:true});
+    expect(h.invoke).toHaveBeenCalledWith('issue_export_download',{request:{expected_generation:'7',workspace_id:'w',body}});
+    let finish!:(value:unknown)=>void;
+    h.invoke.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+    const pending=h.bridge.downloadIssueExport({workspace_id:'w',body});
+    await vi.waitFor(()=>expect(h.invoke).toHaveBeenCalledTimes(2));
+    h.setGeneration('8');
+    finish({saved:true,generation:'7'});
+    await expect(pending).rejects.toMatchObject({name:'AbortError'});
+  });
 });

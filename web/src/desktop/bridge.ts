@@ -57,6 +57,13 @@ export function createNativeBridge(invoke: NativeInvoke, listen: NativeListen, g
       if (expected !== generation() || result.generation !== expected) throw new DOMException('The connection changed.', 'AbortError');
       return {saved:result.saved};
     },
+    async downloadIssueExport(input: {workspace_id:string;body:unknown}): Promise<{saved:boolean}> {
+      const expected = generation();
+      const result = await call<{saved:boolean;generation:string}>('issue_export_download', input);
+      if (expected !== generation() || result.generation !== expected) throw new DOMException('The connection changed.', 'AbortError');
+      if (typeof result.saved !== 'boolean') throw new NativeBridgeError('native_response_invalid', 'The export download returned an invalid response.', false);
+      return {saved:result.saved};
+    },
   };
   return {
     ...files,
@@ -101,3 +108,4 @@ export const pickAttachments=():Promise<PickedAttachment[]>=>files().pickAttachm
 export const releasePickedAttachment=(handle:string):Promise<void>=>files().releasePickedAttachment(handle);
 export const uploadAttachment=(input:AttachmentUpload):Promise<Attachment>=>files().uploadAttachment(input);
 export const downloadAttachment=(input:AttachmentDownload):Promise<{saved:boolean}>=>files().downloadAttachment(input);
+export const downloadIssueExport=(input:{workspace_id:string;body:unknown}):Promise<{saved:boolean}>=>files().downloadIssueExport(input);
