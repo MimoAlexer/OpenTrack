@@ -3,6 +3,8 @@
 Date: 2026-12-15
 Scope: bounded typo fallback on issue titles after an empty ordinary search. ACL, existing filters, keyset paging and the 1000 ms statement timeout stay unchanged.
 
+Follow-up 18 December 2026: [browser fixture readiness and healthy-path expectation](2026-12-18-palette-search-fixture.md) verifies fallback readiness in fixture preparation and updates the healthy browser expectation while keeping degraded coverage.
+
 ## Implementation
 
 - Migration `0038_search_fuzzy_trgm.sql` installs trusted `pg_trgm` in the migration-owned `opentrack_trgm` schema under a database-wide advisory lock with fail-closed ownership/schema checks. PUBLIC access is revoked; serving runtime roles with `issues` access receive USAGE only (never CREATE). `opentrack_extensions` remains without runtime/worker USAGE or CREATE.
