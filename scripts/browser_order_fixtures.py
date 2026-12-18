@@ -244,6 +244,23 @@ def validate_manifest(manifest):
                 "Browser fixture must retain partial staging with an unknown total")
 
 
+def fallback_ready_statement():
+    # Mirrors store::fuzzy_search_ready for the migrated fixture database. The
+    # runtime role must have USAGE, never CREATE, and the partial title index
+    # must be valid and ready in the migration schema used by the application.
+    return """SELECT EXISTS(
+ SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+ WHERE e.extname='pg_trgm' AND n.nspname='opentrack_trgm')
+ AND EXISTS(
+ SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+ JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE c.relname='issues_title_trgm' AND n.nspname='public' AND i.indisvalid AND i.indisready)
+ AND EXISTS(
+ SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.rolname='opentrack'
+ WHERE n.nspname='opentrack_trgm'
+  AND has_schema_privilege(r.oid,n.oid,'USAGE') AND NOT has_schema_privilege(r.oid,n.oid,'CREATE'))"""
+
+
 def seed_statement(workspace, owner, team, status, key, name):
     workspace, owner, team, status = map(identifier, (workspace, owner, team, status))
     require((key, name) in {(f"ZBO{index}", f"ZZ Browser order {browser}")
@@ -305,6 +322,8 @@ def prepare(runner, token, password, *, suite_deadline):
             "Browser setup must target a fresh database")
     worker = runner.owned_service("worker", timeout=remaining(deadline, 55))
     runner.owned_service("database", timeout=remaining(deadline, 55))
+    require(runner.owned_sql(fallback_ready_statement(), timeout=remaining(deadline, 20)) == "t",
+            "Browser fixture fuzzy title fallback is not ready")
     session = owner.authenticate("/api/v1/setup", {
         "setup_token": token, "email": "owner@example.test", "password": password,
         "display_name": "Example Owner", "workspace_name": "Browser acceptance",
