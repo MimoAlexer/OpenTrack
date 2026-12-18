@@ -54,7 +54,7 @@ pub(crate) async fn query(
     ))
 }
 
-#[utoipa::path(post,path="/api/v1/workspaces/{w}/issues/export/preview",params(("w"=Uuid,Path)),request_body=IssueExportRequest,
+#[utoipa::path(post,operation_id="issue_export_preview",path="/api/v1/workspaces/{w}/issues/export/preview",params(("w"=Uuid,Path)),request_body=IssueExportRequest,
     description="Preview a bounded CSV issue export using the same structured filters, sorting and private-team visibility as issue queries. Send fields only in the JSON body; URL query parameters are rejected. Returns the capped row count, hard limit, overflow flag and resolved column headers without writing data.",
     responses((status=200,body=IssueExportPreview)))]
 pub(crate) async fn preview(
@@ -75,7 +75,7 @@ pub(crate) async fn preview(
     ))
 }
 
-#[utoipa::path(post,path="/api/v1/workspaces/{w}/issues/export",params(("w"=Uuid,Path)),request_body=IssueExportRequest,
+#[utoipa::path(post,operation_id="issue_export_csv",path="/api/v1/workspaces/{w}/issues/export",params(("w"=Uuid,Path)),request_body=IssueExportRequest,
     description="Download a bounded UTF-8 CSV issue export using explicit ordered columns, RFC 4180 quoting and CRLF records. Leading formula characters are neutralized. Applies the same structured filters, sorting and private-team visibility as issue queries, rejects exports above the hard row limit with a clear message, and rejects URL query parameters.",
     responses((status=200,description="CSV attachment with a stable header, UTF-8 encoding and CRLF records; no-store and nosniff apply",content_type="text/csv; charset=utf-8",body=String)))]
 pub(crate) async fn export(

@@ -1,6 +1,7 @@
 //! Admin diagnostics contracts use real PostgreSQL roles and the in-process router.
 //! They cover admin access, non-admin 403, foreign-workspace 404, private-team
 //! count isolation, bounded markers, secret-free payloads and failed-probe status.
+#[allow(dead_code)]
 mod support;
 
 use axum::{

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::future::Future;
 use tokio::time::{Duration, timeout};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1000);
@@ -19,7 +20,7 @@ const MARKER_LIMIT: i64 = 10;
 const LABEL_LIMIT: usize = 64;
 
 /// Fixed, bounded diagnostics payload. No field contains raw database errors.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WorkspaceDiagnostics {
     pub generated_at: DateTime<Utc>,
     pub version: String,
@@ -32,14 +33,14 @@ pub struct WorkspaceDiagnostics {
     pub recent_errors: Option<Vec<DiagnosticMarker>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DiagnosticCheck {
     pub key: String,
     pub status: String,
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DiagnosticMigrations {
     pub current_version: Option<i64>,
     pub pending: Option<u64>,
@@ -47,14 +48,14 @@ pub struct DiagnosticMigrations {
     pub schema_current: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DiagnosticCounts {
     pub issues: Option<u64>,
     pub teams: Option<u64>,
     pub members: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DiagnosticMarker {
     pub kind: String,
     pub state: String,

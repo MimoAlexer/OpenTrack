@@ -108,6 +108,9 @@ pub(crate) async fn organizations(
 ) -> Result<Json<Vec<OrganizationSummary>>, ApiError> {
     Ok(Json(s.app.organizations(&a).await?))
 }
+#[utoipa::path(get, operation_id="workspace_diagnostics", path="/api/v1/workspaces/{w}/diagnostics", params(("w"=Uuid,Path)),
+    description="Read-only technical diagnostics for workspace owners and admins. Non-members receive 404 and other members receive 403; failed or timed-out probes are reported as unavailable with safe fixed details and no secrets, raw SQL errors or member data.",
+    responses((status=200, body=opentrack_app::WorkspaceDiagnostics)))]
 pub(crate) async fn diagnostics(
     State(s): State<ApiState>,
     Auth(a): Auth,
