@@ -1,6 +1,7 @@
 use opentrack_desktop::{
     auth::BeginRequest,
     credentials::{CredentialRef, Vault},
+    exports::ExportDownloadRequest,
     links::ServerOrigin,
     persistence::{Configuration, Persistence, SavedServer},
     protocol::{ApiRequest, Method, NativeError},
@@ -124,6 +125,7 @@ impl Response {
     }
 }
 struct Request {
+    method: String,
     path: String,
     headers: BTreeMap<String, String>,
     body: Value,
@@ -162,7 +164,9 @@ impl Server {
                 };
                 let header = String::from_utf8(buffer[..header_end].to_vec()).unwrap();
                 let mut lines = header.split("\r\n");
-                let path = lines.next().unwrap().split(' ').nth(1).unwrap().to_string();
+                let mut request_line = lines.next().unwrap().split(' ');
+                let method = request_line.next().unwrap().to_string();
+                let path = request_line.next().unwrap().to_string();
                 let headers: BTreeMap<_, _> = lines
                     .filter_map(|line| {
                         line.split_once(':')
@@ -188,6 +192,7 @@ impl Server {
                 let (tx, rx) = oneshot::channel();
                 if sender
                     .send(Request {
+                        method,
                         path,
                         headers,
                         body,
@@ -1270,4 +1275,359 @@ async fn only_bounded_single_cycle_responses_receive_the_four_mib_cap() {
             assert_eq!(result.err().unwrap().code, NativeError::server().code);
         }
     }
+}
+
+#[tokio::test]
+async fn diagnostics_and_export_preview_use_exact_native_routes_while_raw_csv_stays_off_the_generic_broker()
+ {
+    let mut server = Server::new().await;
+    let credential = reference();
+    let fixture = Fixture::new(&server, Some(credential.clone()));
+    fixture
+        .vault
+        .set(&server.origin, &credential, &"a".repeat(64))
+        .unwrap();
+    let workspace = Uuid::new_v4();
+    let token = "a".repeat(64);
+    let native = fixture.runtime.clone();
+    let diagnostics = tokio::spawn(async move {
+        native
+            .api(ApiRequest {
+                expected_generation: "1".into(),
+                method: Method::Get,
+                path: format!("/api/v1/workspaces/{workspace}/diagnostics"),
+                query: None,
+                headers: BTreeMap::new(),
+                body: None,
+            })
+            .await
+    });
+    let received = server.next().await;
+    assert_eq!(received.method, "GET");
+    assert_eq!(
+        received.path,
+        format!("/api/v1/workspaces/{workspace}/diagnostics")
+    );
+    assert_eq!(
+        received.headers.get("authorization").unwrap(),
+        &format!("Bearer {token}")
+    );
+    received
+        .respond
+        .send(Response::json(
+            200,
+            json!({"version":"test","build":"fixture","checks":[]}),
+        ))
+        .ok();
+    let reply = diagnostics.await.unwrap().unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body.unwrap()["version"], "test");
+
+    let body =
+        json!({"version":1,"filter":null,"sort":"created","archived":false,"timezone":"UTC"});
+    let native = fixture.runtime.clone();
+    let request_body = body.clone();
+    let preview = tokio::spawn(async move {
+        native
+            .api(ApiRequest {
+                expected_generation: "1".into(),
+                method: Method::Post,
+                path: format!("/api/v1/workspaces/{workspace}/issues/export/preview"),
+                query: None,
+                headers: BTreeMap::new(),
+                body: Some(request_body),
+            })
+            .await
+    });
+    let received = server.next().await;
+    assert_eq!(received.method, "POST");
+    assert_eq!(
+        received.path,
+        format!("/api/v1/workspaces/{workspace}/issues/export/preview")
+    );
+    assert_eq!(received.body, body);
+    assert_eq!(
+        received.headers.get("authorization").unwrap(),
+        &format!("Bearer {token}")
+    );
+    received
+        .respond
+        .send(Response::json(
+            200,
+            json!({"count":2,"limit":1000,"exceeds_limit":false,"columns":["key"],"headers":["Key"]}),
+        ))
+        .ok();
+    let reply = preview.await.unwrap().unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body.unwrap()["count"], 2);
+
+    for method in [
+        Method::Get,
+        Method::Post,
+        Method::Patch,
+        Method::Put,
+        Method::Delete,
+    ] {
+        let error = match fixture
+            .runtime
+            .api(ApiRequest {
+                expected_generation: "1".into(),
+                method,
+                path: format!("/api/v1/workspaces/{workspace}/issues/export"),
+                query: None,
+                headers: BTreeMap::new(),
+                body: None,
+            })
+            .await
+        {
+            Ok(_) => panic!("Raw CSV reached the generic broker for {}", method.as_str()),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "invalid_request", "{}", method.as_str());
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), server.requests.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn native_csv_download_posts_the_export_to_the_fixed_route_and_publishes_only_complete_csv() {
+    use std::os::unix::fs::MetadataExt;
+    let mut server = Server::new().await;
+    let credential = reference();
+    let fixture = Fixture::new(&server, Some(credential.clone()));
+    fixture
+        .vault
+        .set(&server.origin, &credential, &"a".repeat(64))
+        .unwrap();
+    let workspace = Uuid::new_v4();
+    let body =
+        json!({"version":1,"filter":null,"sort":"created","archived":false,"timezone":"UTC"});
+    let cancelled = fixture
+        .runtime
+        .download_issue_export(
+            ExportDownloadRequest {
+                expected_generation: "1".into(),
+                workspace_id: workspace,
+                body: body.clone(),
+            },
+            |_| async { None },
+        )
+        .await
+        .unwrap();
+    assert!(!cancelled.saved);
+    assert_eq!(cancelled.generation, "1");
+    assert!(server.requests.try_recv().is_err());
+    let chosen = Arc::new(AtomicBool::new(false));
+    for invalid in [
+        json!("not-an-object"),
+        json!({"value":"x".repeat(1024 * 1024)}),
+    ] {
+        let marker = chosen.clone();
+        let error = fixture
+            .runtime
+            .download_issue_export(
+                ExportDownloadRequest {
+                    expected_generation: "1".into(),
+                    workspace_id: workspace,
+                    body: invalid,
+                },
+                move |_| {
+                    let marker = marker.clone();
+                    async move {
+                        marker.store(true, Ordering::SeqCst);
+                        None
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_request");
+    }
+    assert!(!chosen.load(Ordering::SeqCst));
+    assert!(server.requests.try_recv().is_err());
+
+    let destination = fixture.directory.join("issues.csv");
+    let target = destination.clone();
+    let runtime = fixture.runtime.clone();
+    let request_body = body.clone();
+    let task = tokio::spawn(async move {
+        runtime
+            .download_issue_export(
+                ExportDownloadRequest {
+                    expected_generation: "1".into(),
+                    workspace_id: workspace,
+                    body: request_body,
+                },
+                move |name| async move {
+                    assert_eq!(name, "issues.csv");
+                    Some(target)
+                },
+            )
+            .await
+    });
+    let received = server.next().await;
+    assert_eq!(received.method, "POST");
+    assert_eq!(
+        received.path,
+        format!("/api/v1/workspaces/{workspace}/issues/export")
+    );
+    assert_eq!(
+        received.headers.get("authorization").unwrap(),
+        &format!("Bearer {}", "a".repeat(64))
+    );
+    assert!(received.headers.get("accept").unwrap().contains("text/csv"));
+    assert_eq!(
+        received.headers.get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(received.body, body);
+    let csv = "Key,Title\r\nTEST-1,Example\r\n";
+    received
+        .respond
+        .send(Response {
+            status: 200,
+            headers: vec![("Content-Type", "text/csv; charset=utf-8".into())],
+            body: csv.into(),
+        })
+        .ok();
+    let reply = task.await.unwrap().unwrap();
+    assert!(reply.saved);
+    assert_eq!(reply.generation, "1");
+    assert_eq!(std::fs::read_to_string(&destination).unwrap(), csv);
+    assert_eq!(
+        std::fs::metadata(&destination).unwrap().mode() & 0o7777,
+        0o600
+    );
+    assert!(
+        !std::fs::read_dir(&fixture.directory).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".part")
+        })
+    );
+}
+
+#[tokio::test]
+async fn native_csv_download_refuses_server_errors_wrong_media_401_and_connection_changes_without_publishing()
+ {
+    for (status, mime, body, expected, clears_credential) in [
+        (
+            400,
+            "application/json",
+            r#"{"code":"invalid","detail":"limit"}"#,
+            "export_refused",
+            false,
+        ),
+        (
+            200,
+            "application/json",
+            "{}",
+            NativeError::server().code,
+            false,
+        ),
+        (
+            401,
+            "application/json",
+            r#"{"code":"unauthorized","detail":"sign in"}"#,
+            "export_unavailable",
+            true,
+        ),
+    ] {
+        let mut server = Server::new().await;
+        let credential = reference();
+        let fixture = Fixture::new(&server, Some(credential.clone()));
+        fixture
+            .vault
+            .set(&server.origin, &credential, &"a".repeat(64))
+            .unwrap();
+        let workspace = Uuid::new_v4();
+        let destination = fixture.directory.join("issues.csv");
+        let target = destination.clone();
+        let runtime = fixture.runtime.clone();
+        let task = tokio::spawn(async move {
+            runtime
+                .download_issue_export(
+                    ExportDownloadRequest {
+                        expected_generation: "1".into(),
+                        workspace_id: workspace,
+                        body: json!({"version":1,"filter":null,"sort":"created","archived":false,"timezone":"UTC"}),
+                    },
+                    move |_| async move { Some(target) },
+                )
+                .await
+        });
+        let received = server.next().await;
+        received
+            .respond
+            .send(Response {
+                status,
+                headers: vec![("Content-Type", mime.into())],
+                body: body.into(),
+            })
+            .ok();
+        let error = task.await.unwrap().unwrap_err();
+        assert_eq!(error.code, expected, "status {status}");
+        assert!(!destination.exists(), "status {status}");
+        assert_eq!(
+            fixture.runtime.read().await.credential_present,
+            !clears_credential,
+            "status {status}"
+        );
+        assert!(
+            !std::fs::read_dir(&fixture.directory).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".part")
+            })
+        );
+    }
+
+    let mut server = Server::new().await;
+    let credential = reference();
+    let fixture = Fixture::new(&server, Some(credential.clone()));
+    fixture
+        .vault
+        .set(&server.origin, &credential, &"a".repeat(64))
+        .unwrap();
+    let workspace = Uuid::new_v4();
+    let destination = fixture.directory.join("issues.csv");
+    let target = destination.clone();
+    let runtime = fixture.runtime.clone();
+    let task = tokio::spawn(async move {
+        runtime
+            .download_issue_export(
+                ExportDownloadRequest {
+                    expected_generation: "1".into(),
+                    workspace_id: workspace,
+                    body: json!({"version":1,"filter":null,"sort":"created","archived":false,"timezone":"UTC"}),
+                },
+                move |_| async move { Some(target) },
+            )
+            .await
+    });
+    let received = server.next().await;
+    fixture
+        .runtime
+        .select(SelectRequest {
+            expected_generation: "1".into(),
+            origin: "http://127.0.0.1:1".into(),
+            development_http: true,
+        })
+        .await
+        .unwrap();
+    let error = task.await.unwrap().unwrap_err();
+    assert_eq!(error.code, "export_cancelled");
+    assert!(!destination.exists());
+    let _ = received.respond.send(Response {
+        status: 200,
+        headers: vec![("Content-Type", "text/csv; charset=utf-8".into())],
+        body: "Key\r\nTEST-1\r\n".into(),
+    });
 }
