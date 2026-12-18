@@ -35,6 +35,11 @@ Please do not merge this branch before you have reviewed it. Nothing in this bra
    - `crates/opentrack-api/tests/admin_diagnostics_contract.rs` — admin/owner access, non-admin 403, foreign workspace 404, private-team count isolation, bounded markers, no secrets and failed-probe status line.
    - `web/src/settings/DiagnosticsSettings.tsx` — read-only view, refresh and error handling.
    - `web/src/settings/SettingsScreen.tsx` — admin-only Diagnostics tab; other roles fall back to the workspace tab.
+6. **Desktop parity (native contract)**
+   - `desktop/src/protocol.rs` — exact native route matches for `GET /api/v1/workspaces/{w}/diagnostics` and `POST /api/v1/workspaces/{w}/issues/export/preview`; the parity test keeps its explicit raw-CSV exception and asserts that the generic JSON broker refuses all methods for `POST /api/v1/workspaces/{w}/issues/export`. Unit tests cover exact methods/paths, invalid IDs, the 1 MiB body-only preview budget and the explicit raw-CSV denial.
+   - `desktop/src/transport.rs` and `desktop/src/exports.rs` — dedicated `issue_export_download` broker instead of the generic JSON broker: fixed POST route, validated JSON object body up to 1 MiB, native save dialog for `issues.csv`, bearer kept in Rust, HTTP 200 with `text/csv` and exact `Content-Length` up to 100 MiB, private streaming with length verification and no-replace atomic publication, connection-change cancellation, and 401 credential clearing.
+   - `desktop/tests/native_boundary.rs` — loopback tests for the exact diagnostics/preview broker calls with native bearer, generic-broker refusal of raw CSV without network dispatch, native CSV download/save, chooser cancellation, invalid bodies, server refusals, 401 clearing and connection-change cancellation.
+   - `web/src/desktop/bridge.ts` and `web/src/issues/IssueExport.tsx` — the shared interface calls the explicit `issue_export_download` command in the Tauri app and keeps fetch plus blob download in the browser; `web/src/desktop/attachments.test.ts` and `web/src/issues/IssueExport.test.tsx` cover the native command payload, stale result handling and the desktop branch.
 
 ## Run it locally
 
@@ -76,6 +81,9 @@ cargo test -p opentrack-app --test discovery_contract --locked
 cargo test -p opentrack-server --test schema_compatibility_contract --locked
 cargo test -p opentrack-app --test cycles_races cycle_index_extension_does_not_expand_runtime_or_worker_authority --locked
 
+# Native desktop core gate (requires libglib2.0-dev, pkg-config, Rust 1.98.1)
+desktop/scripts/check.sh --core
+
 npm --prefix web test
 npm --prefix web run typecheck
 npm --prefix web run build
@@ -113,6 +121,7 @@ Use a disposable workspace or the local development data. Do not merge before re
 4. A workspace member must not see private-team issues they cannot access in the export or preview (private-team ACL applies to export and hidden status/team lookups).
 5. For the over-limit case, seed more than 1,000 matching issues in a disposable workspace (the automated `issue_export_contract` suite seeds this case) and run **Export CSV**. The preview must show `More than 1000 issues match. Narrow the filters before exporting.` and must not offer a download; the API refuses over-limit exports with `422 validation_failed` and returns no row data.
 6. With network throttling, start **Export CSV** for one filter, change a filter so the old preview is cleared, and start **Export CSV** again. When both responses finish (new before old), the newer preview must stay visible; a late old response, error or busy reset must not overwrite or clear it.
+7. Desktop check for the CSV export: run the app in the Tauri window (`isTauri()` is true), open the advanced filters, press **Export CSV** (the preview uses the exact JSON broker route), then **Download CSV**. A native save dialog opens for `issues.csv`; cancelling saves nothing, confirming writes the CSV atomically without overwriting an existing file, and a server refusal or connection change shows a safe error without leaving a partial file. In a normal browser tab the same buttons still use the existing fetch plus blob download.
 
 ### 4. Diagnostics as admin and as a normal user
 
@@ -128,4 +137,4 @@ Use a disposable workspace or the local development data. Do not merge before re
 - The generated API snapshots `docs/api/openapi.json` and `web/src/generated/api.d.ts` now include the CSV export and diagnostics routes. Do not hand-review the large generated diff; verify the three new paths, `IssueExportRequest`, `IssueExportPreview`, `IssueExportColumn`, `WorkspaceDiagnostics` and the nested `Diagnostic*` schemas, and the distinct operation IDs (`issue_export_preview`, `issue_export_csv`, `workspace_diagnostics`). `scripts/generate-contracts.sh --check` must pass.
 - `scripts/` and existing unrelated tests are not part of this branch; focus on the files listed above.
 - In commit history, `6135af9` only restores one unchanged chain in `crates/opentrack-app/src/lib.rs` after a split-commit transcription mistake.
-- Browser/Playwright and native desktop checks were not run locally in this environment; hosted CI or your local browser check owns those. A full `scripts/check.sh` run is recommended before merge, but the targeted suites above cover the changed areas.
+   - Browser/Playwright, rendered native desktop UI and Docker checks were not run locally in this environment; hosted CI or your local browser check owns those. `desktop/scripts/check.sh --core` was run for the desktop protocol/broker tests and is recorded in `docs/evidence/2026-12-18-desktop-native-routes.md`. A full `scripts/check.sh` run is recommended before merge, but the targeted suites above cover the changed areas.
