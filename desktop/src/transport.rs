@@ -236,6 +236,36 @@ impl Transport {
         }
         Ok(response)
     }
+    pub(crate) async fn download_issue_export(
+        &self,
+        origin: &ServerOrigin,
+        workspace: uuid::Uuid,
+        body: Vec<u8>,
+        token: &str,
+    ) -> Result<reqwest::Response, NativeError> {
+        let response = self
+            .client
+            .post(format!(
+                "{}/api/v1/workspaces/{workspace}/issues/export",
+                origin.as_str()
+            ))
+            .timeout(Duration::from_secs(60))
+            .header("Accept", "text/csv, application/problem+json")
+            .header("Content-Type", "application/json")
+            .bearer_auth(token)
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| NativeError::network())?;
+        if response.status().is_redirection() {
+            return Err(NativeError::new(
+                "redirect_denied",
+                "The server tried to redirect this download.",
+                false,
+            ));
+        }
+        Ok(response)
+    }
     pub async fn revoke(&self, origin: &ServerOrigin, token: &str) -> bool {
         self.send(
             origin,

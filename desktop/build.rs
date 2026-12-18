@@ -16,6 +16,7 @@ fn main() {
                 "attachment_upload",
                 "attachment_cancel",
                 "attachment_download",
+                "issue_export_download",
                 "issue_link_read",
                 "issue_link_dismiss",
             ]),

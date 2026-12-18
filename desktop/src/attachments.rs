@@ -1,6 +1,6 @@
 //! Native-only file handles and bounded transfers. IPC never accepts a path,
 //! bearer, raw body or arbitrary destination. Dialog paths stay inside Rust.
-mod files;
+pub(crate) mod files;
 
 use crate::{
     links::ServerOrigin,
@@ -86,6 +86,12 @@ impl AttachmentState {
         self.operations
             .retain(|_, operation| operation.active.load(Ordering::Acquire));
     }
+    pub(crate) fn start_operation(
+        &mut self,
+        id: Uuid,
+    ) -> Result<(OperationGuard, watch::Receiver<bool>), NativeError> {
+        self.operation(id, None)
+    }
     fn operation(
         &mut self,
         id: Uuid,
@@ -125,7 +131,7 @@ impl AttachmentState {
         Ok((OperationGuard(active), receiver))
     }
 }
-struct OperationGuard(Arc<AtomicBool>);
+pub(crate) struct OperationGuard(Arc<AtomicBool>);
 impl Drop for OperationGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -176,7 +182,7 @@ pub struct AttachmentProgress {
 pub type ProgressEmitter = Arc<dyn Fn(AttachmentProgress) + Send + Sync>;
 
 impl Runtime {
-    async fn attachment_file_task<T: Send + 'static>(
+    pub(crate) async fn attachment_file_task<T: Send + 'static>(
         &self,
         operation: impl FnOnce() -> Result<T, NativeError> + Send + 'static,
     ) -> Result<T, NativeError> {
@@ -380,7 +386,7 @@ impl Runtime {
             result = operation => result,
         }
     }
-    async fn attachment_token(
+    pub(crate) async fn attachment_token(
         &self,
         generation: u64,
         server: &SavedServer,
