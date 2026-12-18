@@ -61,7 +61,8 @@ test('palette finds saved issue bodies and current project briefs across teams w
   await expect(issueOption).toBeVisible(); await expect(projectOption).toBeVisible();
   await expect(palette.getByRole('option').locator('strong')).toHaveText(hits.data.map(hit => hit.key ? `${hit.key} · ${hit.title}` : hit.title));
   await expect(issueOption).toContainText(literal); await expect(projectOption).toContainText(literal);
-  expect(hits.fuzzy_degraded).toBe(true); expect(hits.notice).toBeTruthy(); await expect(palette).toContainText(hits.notice!);
+  expect(hits.fuzzy_degraded).toBe(false); expect(hits.notice).toBeNull();
+  await expect(palette.locator('.command-scope')).toHaveCount(0); await expect(palette).not.toContainText('Fuzzy title matching is unavailable');
   await expect(palette.locator('[data-palette-injected]')).toHaveCount(0);
   expect(await palette.evaluate(element => element.scrollWidth - element.clientWidth), 'Long literal snippets fit the narrow palette').toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'The narrow palette fits the viewport').toBeLessThanOrEqual(1);

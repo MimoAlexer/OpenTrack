@@ -52,6 +52,7 @@ it('uses bounded workspace full-text search and retains mixed server rank, body-
   expect(requests.some(url => url.pathname.endsWith('/issues') || url.pathname.endsWith('/projects'))).toBe(false);
   expect(rows().map(row => row.querySelector('strong')?.textContent)).toEqual(['First project', 'EX-body · Title without the query', 'EX-shared · Third issue']);
   expect(new Set(rows().map(row => row.id)).size).toBe(3);
+  expect(container.querySelector('.command-scope')).toBeNull();
 });
 
 it('renders full-text snippets as text and announces degraded fuzzy search without losing exact results', async () => {
