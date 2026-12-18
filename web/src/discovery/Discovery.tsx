@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, request } from '../api';
 import { ErrorBanner, Loading } from '../components';
-import { Link } from '../router';
 import type { Session, Team } from '../types';
 import type { components } from '../generated/api';
-import { queryBody, queryFragment, validateView, type StructuredView } from '../filters/model';
+import { queryBody, validateView, type StructuredView } from '../filters/model';
+import { SearchResults } from './SearchResults';
 import './discovery.css';
 
 type Saved = components['schemas']['SavedDiscovery'];
@@ -48,10 +48,11 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
   const [reload,setReload]=useState(0);
   const [term,setTerm]=useState('');
   const [kind,setKind]=useState<'issue'|'project'|'all'>('issue');
-  const [search,setSearch]=useState<SearchPage|null>(null);
-  const [searchError,setSearchError]=useState<unknown>(null);
+  const [searchResult,setSearchResult]=useState<{key:string;page:SearchPage}|null>(null);
+  const [searchError,setSearchError]=useState<{key:string;error:unknown}|null>(null);
   const [searching,setSearching]=useState(false);
   const [searchRetry,setSearchRetry]=useState(0);
+  const [searchRevision,setSearchRevision]=useState(0);
   const mounted=useRef(true);
   const generation=useRef(0);
   const directoryRevision=useRef(0);
@@ -67,6 +68,11 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
   const pending=useRef<{path:string;options:Parameters<typeof request>[1];lease:Lease;selection:number;target?:string;base:Saved|null}|null>(null);
   const authority=`${scope}:${workspaceId}`;
   const snapshot=signature(definition(view));
+  const searchKey=activated&&term.trim()?JSON.stringify([authority,base,snapshot,term,kind,session.csrf_token,searchRetry,refresh]):'';
+  const searchPage=searchKey?searchResult?.page??null:null;
+  const searchCurrent=!!searchResult&&searchResult.key===searchKey;
+  const searchErrorForCurrent=searchError&&searchError.key===searchKey?searchError.error:null;
+  const searchPending=!!searchKey&&!searchErrorForCurrent&&(searching||!searchCurrent);
   function lease(local?:AbortController):Lease {
     const ticket=generation.current;
     const signal=local?AbortSignal.any([authorityController.current.signal,local.signal]):authorityController.current.signal;
@@ -83,7 +89,7 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
     // Invalidate every captured page, write/replay and read before clearing UI.
     generation.current++;authorityController.current.abort();authorityController.current=new AbortController();
     selectionSequence.current++;selectionRead.current?.abort();searchRead.current?.abort();pending.current=null;activeSaved.current=null;
-    setViews(null);setSearches(null);setSelected(null);setSearch(null);setName('');setTerm('');setAudience('personal');
+    setViews(null);setSearches(null);setSelected(null);setSearchResult(null);setName('');setTerm('');setAudience('personal');
     setBusy(false);setOpening(false);setSearching(false);setSearchError(null);setSelectionBlocked(false);setReconciliation(null);setRepair(null);setAwaitingView(null);setError(reason);
     return true;
   }
@@ -107,7 +113,7 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
     // activation already in progress; old continuations are no longer usable.
     // Authority denial and confirmed deletion still clear their affected rows.
     setViews(page=>page&&{...page,has_more:false,next_cursor:null});
-    setSearches(page=>page&&{...page,has_more:false,next_cursor:null});setSearch(null);
+    setSearches(page=>page&&{...page,has_more:false,next_cursor:null});setSearchResult(null);
     const selected=selectedCurrent.current;
     if(!selected)return;
     const abort=new AbortController(),operation=lease(abort),revision=directoryRevision.current,selection=selectionSequence.current;
@@ -215,19 +221,19 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
   useEffect(()=>{
     if(!activated)return;
     searchRead.current?.abort();const abort=new AbortController();searchRead.current=abort;const operation=lease(abort);
-    if(!term.trim()){setSearch(null);setSearchError(null);setSearching(false);return()=>abort.abort();}
+    if(!term.trim()){setSearchResult(null);setSearchError(null);setSearching(false);return()=>abort.abort();}
     setSearching(true);setSearchError(null);
     const timer=setTimeout(()=>{if(!operation.current())return;void request<SearchPage>(`${base}/search/query`,{method:'POST',csrf:session.csrf_token,body:searchBody(),signal:operation.signal})
-      .then(page=>{if(operation.current())setSearch(page);})
-      .catch(reason=>{if(operation.current()&&!denial(reason,operation)){setSearch(null);setSearchError(reason);}})
+      .then(page=>{if(operation.current()){setSearchResult({key:searchKey,page});setSearchRevision(value=>value+1);}})
+      .catch(reason=>{if(operation.current()&&!denial(reason,operation)){setSearchResult(null);setSearchError({key:searchKey,error:reason});}})
       .finally(()=>{if(operation.current())setSearching(false);});},150);
     return()=>{clearTimeout(timer);abort.abort();};
   },[authority,base,snapshot,term,kind,session.csrf_token,searchRetry,activated,refresh]);
   async function moreSearch() {
-    if(!search?.next_cursor||searching||!searchRead.current)return;
+    if(!searchPage?.next_cursor||searching||!searchRead.current)return;
     const operation=lease(searchRead.current);setSearching(true);
-    try{const next=await request<SearchPage>(`${base}/search/query`,{method:'POST',csrf:session.csrf_token,body:{...searchBody(),query:{...searchBody().query,cursor:search.next_cursor}},signal:operation.signal});if(operation.current())setSearch({...next,data:[...search.data,...next.data]});}
-    catch(reason){if(operation.current()&&!denial(reason,operation)){setSearch(null);setSearchError(reason);}}
+    try{const next=await request<SearchPage>(`${base}/search/query`,{method:'POST',csrf:session.csrf_token,body:{...searchBody(),query:{...searchBody().query,cursor:searchPage.next_cursor}},signal:operation.signal});if(operation.current())setSearchResult({key:searchKey,page:{...next,data:[...searchPage.data,...next.data]}});}
+    catch(reason){if(operation.current()&&!denial(reason,operation)){setSearchResult(null);setSearchError({key:searchKey,error:reason});}}
     finally{if(operation.current())setSearching(false);}
   }
   const directory = (page: Directory | null, label: string, saveKind: Kind) => <section aria-label={label}><h3>{label}</h3>{page ? page.data.length ? <ul>{[...page.data].sort((a, b) => Number(b.favorite) - Number(a.favorite)).map(item => <li key={item.id}><button type="button" className="quiet" disabled={busy && pending.current?.target===item.id} onClick={() => void open(item)}>{item.name}</button><span>{item.visibility}{item.repair_required ? ' · Repair required' : ''}</span><button type="button" className="quiet" disabled={busy} aria-label={`${item.favorite ? 'Unfavorite' : 'Favorite'} ${item.name}`} onClick={() => void write(`${base}/${resource(item.kind)}/${item.id}/favorite`, 'PUT', { favorite: !item.favorite }, undefined, item.id)}>{item.favorite ? '★' : '☆'}</button></li>)}</ul> : <p>No {label.toLowerCase()} yet.</p> : !error && <Loading label={`Loading ${label.toLowerCase()}…`}/>} {page?.has_more && <button type="button" className="button compact" onClick={() => void more(saveKind)}>Load more {label.toLowerCase()}</button>}</section>;
@@ -241,8 +247,8 @@ function ScopedDiscovery({workspaceId,scope,session,view,teams,apply,refresh=0}:
     <ErrorBanner error={error} retry={() => pending.current ? void dispatchWrite() : setReload(v => v + 1)}/>{busy && <p role="status">Saving definition…</p>}
     <div className="discovery-directories">{directory(views, 'Saved views', 'view')}{directory(searches, 'Saved searches', 'search')}</div>
     <section aria-label="Full-text search"><h3>Search issues and projects</h3><div className="discovery-search"><label className="field">Search text<input aria-label="Search issues and projects" type="search" disabled={opening} value={term} onChange={e => setTerm(e.target.value)}/></label><label className="field">Result type<select value={kind} disabled={opening} onChange={e => setKind(e.target.value as typeof kind)}><option value="issue">Issues with current filters</option><option value="project">Projects</option><option value="all">Issues and projects</option></select></label><button type="button" className="button compact" disabled={busy || opening || !name.trim() || !term.trim() || kind !== 'issue'} onClick={() => save('search')}>Save search</button></div>
-      <p>Exact keys first, then weighted title and body matches. Saved searches are private.</p>{searching && <p role="status">Searching…</p>}<ErrorBanner error={searchError} retry={() => setSearchRetry(v => v + 1)}/>
-      {search && <div className={searching ? 'discovery-results pending' : 'discovery-results'} aria-busy={searching}>{search.notice && <p className="notice">{search.notice}</p>}{!search.data.length && <p>No matching work. Try another word or a current issue key.</p>}<ul>{search.data.map(hit => <li key={`${hit.kind}:${hit.id}`}><Link href={hit.kind === 'issue' ? `/w/${workspaceId}/issues/${hit.id}${queryFragment(location.hash)}` : `/w/${workspaceId}/projects/${hit.id}?team_id=${hit.team_id}`}>{hit.key ? `${hit.key} · ` : ''}{hit.title}</Link><p>{hit.snippet}</p></li>)}</ul>{search.has_more && <button type="button" className="button compact" disabled={searching} onClick={() => void moreSearch()}>More search results</button>}</div>}
+      <p>Exact keys first, then weighted title and body matches. Saved searches are private.</p><ErrorBanner error={searchErrorForCurrent} retry={() => setSearchRetry(v => v + 1)}/>
+      {searchKey && (searchPage || searchPending) && <SearchResults page={searchPage} term={term.trim()} workspaceId={workspaceId} pending={searchPending} revision={searchRevision} onMore={() => void moreSearch()}/>}
     </section>
   </div>}</details>;
 }

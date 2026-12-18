@@ -546,3 +546,330 @@ mod tests {
         }
     }
 }
+
+pub mod export {
+    use crate::{Error, ISSUE_QUERY_VERSION, IssueFilterNode, IssueQuery, IssueQuerySort, Result};
+    use serde::{Deserialize, Deserializer, Serialize};
+    use utoipa::ToSchema;
+
+    /// A single export is deliberately bounded so a broad filter cannot turn into
+    /// an unbounded database read or response body.
+    pub const ISSUE_EXPORT_MAX_ROWS: usize = 1_000;
+
+    fn default_timezone() -> String {
+        "UTC".into()
+    }
+    fn default_columns() -> Vec<IssueExportColumn> {
+        IssueExportColumn::ALL.to_vec()
+    }
+    fn export_filter<'de, D: Deserializer<'de>>(
+        input: D,
+    ) -> std::result::Result<Option<IssueFilterNode>, D::Error> {
+        Option::<IssueFilterNode>::deserialize(input)
+    }
+
+    /// The ordered CSV field mapping. The wire value is also the stable header.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+    #[serde(rename_all = "snake_case")]
+    pub enum IssueExportColumn {
+        Id,
+        Key,
+        Team,
+        Title,
+        Description,
+        Status,
+        Priority,
+        Assignee,
+        Labels,
+        Estimate,
+        DueDate,
+        CreatedAt,
+        UpdatedAt,
+    }
+    impl IssueExportColumn {
+        pub const ALL: &'static [Self] = &[
+            Self::Id,
+            Self::Key,
+            Self::Team,
+            Self::Title,
+            Self::Description,
+            Self::Status,
+            Self::Priority,
+            Self::Assignee,
+            Self::Labels,
+            Self::Estimate,
+            Self::DueDate,
+            Self::CreatedAt,
+            Self::UpdatedAt,
+        ];
+        pub fn header(self) -> &'static str {
+            match self {
+                Self::Id => "id",
+                Self::Key => "key",
+                Self::Team => "team",
+                Self::Title => "title",
+                Self::Description => "description",
+                Self::Status => "status",
+                Self::Priority => "priority",
+                Self::Assignee => "assignee",
+                Self::Labels => "labels",
+                Self::Estimate => "estimate",
+                Self::DueDate => "due_date",
+                Self::CreatedAt => "created_at",
+                Self::UpdatedAt => "updated_at",
+            }
+        }
+        pub fn value(self, row: &IssueExportRow) -> &str {
+            match self {
+                Self::Id => &row.id,
+                Self::Key => &row.key,
+                Self::Team => &row.team,
+                Self::Title => &row.title,
+                Self::Description => &row.description,
+                Self::Status => &row.status,
+                Self::Priority => &row.priority,
+                Self::Assignee => &row.assignee,
+                Self::Labels => &row.labels,
+                Self::Estimate => &row.estimate,
+                Self::DueDate => &row.due_date,
+                Self::CreatedAt => &row.created_at,
+                Self::UpdatedAt => &row.updated_at,
+            }
+        }
+    }
+
+    /// Export uses the same structured filter language as issue queries, but has
+    /// no cursor or page size: the server applies the hard row limit.
+    #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct IssueExportRequest {
+        #[schema(minimum = 1, maximum = 1)]
+        pub version: u16,
+        #[schema(required = true)]
+        #[serde(deserialize_with = "export_filter")]
+        pub filter: Option<IssueFilterNode>,
+        #[serde(default)]
+        pub sort: IssueQuerySort,
+        pub team_id: Option<uuid::Uuid>,
+        #[schema(max_length = 256)]
+        pub q: Option<String>,
+        #[serde(default)]
+        pub archived: bool,
+        #[serde(default = "default_timezone")]
+        #[schema(default = "UTC", min_length = 1, max_length = 100)]
+        pub timezone: String,
+        #[serde(default = "default_columns")]
+        pub columns: Vec<IssueExportColumn>,
+    }
+    impl IssueExportRequest {
+        pub fn query(&self) -> IssueQuery {
+            IssueQuery {
+                version: self.version,
+                filter: self.filter.clone(),
+                sort: self.sort,
+                team_id: self.team_id,
+                q: self.q.clone(),
+                archived: self.archived,
+                limit: 1,
+                cursor: None,
+                timezone: self.timezone.clone(),
+            }
+        }
+        pub fn validate(&self) -> Result<()> {
+            if self.version != ISSUE_QUERY_VERSION {
+                return Err(Error::Invalid(
+                    "This issue export version is unsupported; repair or clear the filter".into(),
+                ));
+            }
+            self.query().validate()?;
+            if self.columns.is_empty() || self.columns.len() > IssueExportColumn::ALL.len() {
+                return Err(Error::Invalid(
+                    "Choose at least one supported export column".into(),
+                ));
+            }
+            for (index, column) in self.columns.iter().enumerate() {
+                if self.columns[..index].contains(column) {
+                    return Err(Error::Invalid(
+                        "Each export column may appear only once".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+    pub struct IssueExportPreview {
+        /// Rows that would be exported. When `exceeds_limit` is true this is the
+        /// hard limit, not the exact number of matching rows.
+        pub count: u64,
+        pub limit: u64,
+        pub exceeds_limit: bool,
+        pub columns: Vec<IssueExportColumn>,
+        pub headers: Vec<String>,
+    }
+
+    /// A fully resolved row. Lookup values are resolved inside the same authorized
+    /// transaction as the issue selection.
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub struct IssueExportRow {
+        pub id: String,
+        pub key: String,
+        pub team: String,
+        pub title: String,
+        pub description: String,
+        pub status: String,
+        pub priority: String,
+        pub assignee: String,
+        pub labels: String,
+        pub estimate: String,
+        pub due_date: String,
+        pub created_at: String,
+        pub updated_at: String,
+    }
+
+    /// Spreadsheet programs execute a cell that starts with one of these characters.
+    /// Prefixing an apostrophe keeps the original text visible while making the cell
+    /// inert in Excel and LibreOffice.
+    fn formula_leading(value: &str) -> bool {
+        value.starts_with(['=', '+', '-', '@', '\t', '\r'])
+    }
+
+    pub fn neutralize_formula(value: &str) -> String {
+        if formula_leading(value) {
+            format!("'{value}")
+        } else {
+            value.into()
+        }
+    }
+
+    /// RFC 4180 field encoding: quote comma, quote and line-break content, double
+    /// embedded quotes, and never emit a spreadsheet formula as executable text.
+    pub fn encode_csv_field(value: &str) -> String {
+        let value = neutralize_formula(value);
+        if value.contains([',', '"', '\r', '\n']) {
+            format!("\"{}\"", value.replace('"', "\"\""))
+        } else {
+            value
+        }
+    }
+
+    fn csv_record(fields: impl IntoIterator<Item = String>) -> String {
+        let mut record = fields.into_iter().collect::<Vec<_>>().join(",");
+        record.push_str("\r\n");
+        record
+    }
+
+    /// UTF-8 CSV with a stable header and CRLF records, including a header-only
+    /// document for an empty result.
+    pub fn issue_export_csv(columns: &[IssueExportColumn], rows: &[IssueExportRow]) -> String {
+        let mut output = csv_record(
+            columns
+                .iter()
+                .map(|column| encode_csv_field(column.header())),
+        );
+        for row in rows {
+            output.push_str(&csv_record(
+                columns
+                    .iter()
+                    .map(|column| encode_csv_field(column.value(row))),
+            ));
+        }
+        output
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn row() -> IssueExportRow {
+            IssueExportRow {
+                id: "00000000-0000-4000-8000-000000000001".into(),
+                key: "ENG-1".into(),
+                team: "ENG".into(),
+                title: "A title".into(),
+                description: "A description".into(),
+                status: "In progress".into(),
+                priority: "2".into(),
+                assignee: "Example User".into(),
+                labels: "alpha; beta".into(),
+                estimate: "3".into(),
+                due_date: "2026-12-31".into(),
+                created_at: "2026-12-15T10:00:00Z".into(),
+                updated_at: "2026-12-15T11:00:00Z".into(),
+            }
+        }
+
+        #[test]
+        fn mapping_has_a_stable_header_and_requested_order() {
+            let columns = [IssueExportColumn::Key, IssueExportColumn::Title];
+            let csv = issue_export_csv(&columns, &[row()]);
+            assert_eq!(csv, "key,title\r\nENG-1,A title\r\n");
+            assert_eq!(IssueExportColumn::ALL[0].header(), "id");
+            assert_eq!(
+                IssueExportColumn::ALL.last().unwrap().header(),
+                "updated_at"
+            );
+            assert_eq!(issue_export_csv(&columns, &[]), "key,title\r\n");
+        }
+
+        #[test]
+        fn rfc4180_quotes_commas_quotes_and_line_breaks() {
+            assert_eq!(encode_csv_field("plain"), "plain");
+            assert_eq!(encode_csv_field("a,b"), "\"a,b\"");
+            assert_eq!(encode_csv_field("a\"b"), "\"a\"\"b\"");
+            assert_eq!(encode_csv_field("a\nb"), "\"a\nb\"");
+            assert_eq!(encode_csv_field("a\r\nb"), "\"a\r\nb\"");
+            let mut value = row();
+            value.title = "Comma, quote \" and\nnewline".into();
+            let csv = issue_export_csv(&[IssueExportColumn::Title], &[value]);
+            assert_eq!(csv, "title\r\n\"Comma, quote \"\" and\nnewline\"\r\n");
+        }
+
+        #[test]
+        fn formula_leading_cells_are_neutralized_before_quoting() {
+            for value in ["=1+1", "+SUM(A1)", "-2+3", "@cmd", "\tcmd", "\rcmd"] {
+                let encoded = encode_csv_field(value);
+                assert!(
+                    encoded.starts_with('\'') || encoded.starts_with("\"'"),
+                    "{value:?} was not neutralized: {encoded:?}"
+                );
+                assert!(!encoded.starts_with('='), "{value:?}");
+            }
+            assert_eq!(encode_csv_field("=1+1"), "'=1+1");
+            assert_eq!(encode_csv_field("+1"), "'+1");
+            assert_eq!(encode_csv_field("-1"), "'-1");
+            assert_eq!(encode_csv_field("@x"), "'@x");
+            assert_eq!(encode_csv_field("\tx"), "'\tx");
+            assert_eq!(encode_csv_field("\rx"), "\"'\rx\"");
+            assert_eq!(encode_csv_field("a=b"), "a=b");
+            assert_eq!(encode_csv_field(" =1"), " =1");
+        }
+
+        #[test]
+        fn request_requires_a_valid_query_and_unique_supported_columns() {
+            let mut request = IssueExportRequest {
+                version: 1,
+                filter: None,
+                sort: IssueQuerySort::Created,
+                team_id: None,
+                q: None,
+                archived: false,
+                timezone: "UTC".into(),
+                columns: IssueExportColumn::ALL.to_vec(),
+            };
+            request.validate().unwrap();
+            request.columns = vec![];
+            assert!(request.validate().is_err());
+            request.columns = vec![IssueExportColumn::Key, IssueExportColumn::Key];
+            assert!(request.validate().is_err());
+            request.columns = vec![IssueExportColumn::Key];
+            request.version = 2;
+            assert!(request.validate().is_err());
+            request.version = 1;
+            request.timezone = String::new();
+            assert!(request.validate().is_err());
+        }
+    }
+}
+pub use export::*;

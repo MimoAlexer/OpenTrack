@@ -7,6 +7,6 @@ permissions = [
   "allow-open-browser-action", "allow-api-request", "allow-issue-link-read", "allow-issue-link-dismiss",
   "allow-open-document-link",
   "allow-attachment-pick", "allow-attachment-release", "allow-attachment-upload",
-  "allow-attachment-cancel", "allow-attachment-download",
+  "allow-attachment-cancel", "allow-attachment-download", "allow-issue-export-download",
   "core:event:allow-listen", "core:event:allow-unlisten",
 ]

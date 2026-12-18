@@ -78,6 +78,30 @@ capability. There is no renderer permission for arbitrary filesystem access or
 generic file dialogs. The generic JSON API bridge allows attachment metadata and
 finalization; raw content routes are reserved for the native broker.
 
+## Export issues as CSV
+
+The generic JSON broker allows the exact routes
+`GET /api/v1/workspaces/{w}/diagnostics` and
+`POST /api/v1/workspaces/{w}/issues/export/preview`. Raw CSV
+(`POST /api/v1/workspaces/{w}/issues/export`) is not allowed through that broker:
+the response is `text/csv`, not JSON, and the browser download flow relies on a
+blob URL. The main window instead uses the separate `issue_export_download`
+command (capability `allow-issue-export-download`), which is never a generic
+proxy. It accepts only the expected generation, a canonical workspace UUID and
+a JSON object export body of at most 1 MiB. Rust opens the native save dialog
+with the fixed filename `issues.csv`, posts that body to the fixed export route
+with the stored native bearer, and requires HTTP 200, a `text/csv` content type
+and an exact `Content-Length` of at most 100 MiB. It streams into the same
+private temporary file and no-replace atomic publication as attachment
+downloads, verifies the exact length, and removes the temporary file on any
+mismatch, cancellation or connection change. Server refusals return fixed safe
+errors; 401 clears the stored credential. The shared interface uses this broker
+deeper in the Tauri webview (`isTauri()`) and keeps the existing fetch plus blob
+download in a normal browser. The OpenAPI parity test still checks every
+workspace route; its explicit raw-CSV exception asserts that the generic broker
+refuses all methods for the export path, while diagnostics and preview must
+match exactly by method and path.
+
 On 18 October 2026, the attachment increment passed 40 native tests: 14 unit tests, five real
 filesystem/loopback attachment contracts, the GLib regression, and 20 existing
 native boundary tests. The attachment cases cover descriptor substitution,

@@ -21,6 +21,7 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/organizations", get(organizations))
         .route("/workspaces", post(create_workspace))
         .route("/workspaces/{w}/access", get(workspace_access))
+        .route("/workspaces/{w}/diagnostics", get(diagnostics))
         .route("/workspaces/{w}", get(workspace).patch(update_workspace))
         .route("/workspaces/{w}/teams", get(teams).post(create_team))
         .route(
@@ -106,6 +107,16 @@ pub(crate) async fn organizations(
     Auth(a): Auth,
 ) -> Result<Json<Vec<OrganizationSummary>>, ApiError> {
     Ok(Json(s.app.organizations(&a).await?))
+}
+#[utoipa::path(get, operation_id="workspace_diagnostics", path="/api/v1/workspaces/{w}/diagnostics", params(("w"=Uuid,Path)),
+    description="Read-only technical diagnostics for workspace owners and admins. Non-members receive 404 and other members receive 403; failed or timed-out probes are reported as unavailable with safe fixed details and no secrets, raw SQL errors or member data.",
+    responses((status=200, body=opentrack_app::WorkspaceDiagnostics)))]
+pub(crate) async fn diagnostics(
+    State(s): State<ApiState>,
+    Auth(a): Auth,
+    Path(w): Path<Uuid>,
+) -> Result<Json<opentrack_app::WorkspaceDiagnostics>, ApiError> {
+    Ok(Json(s.app.workspace_diagnostics(&a, w).await?))
 }
 #[utoipa::path(post, path="/api/v1/workspaces", request_body=CreateWorkspace, params(("Idempotency-Key"=String, Header)), responses((status=201, body=WorkspaceDetail)))]
 pub(crate) async fn create_workspace(

@@ -468,6 +468,17 @@ struct SearchCursor {
     context: IssueQueryContext,
     position: store::SearchPosition,
 }
+const FUZZY_DEGRADED_NOTICE: &str =
+    "Fuzzy title matching is unavailable. Exact keys and full-text search are still available.";
+fn fuzzy_unavailable(error: &sqlx::Error) -> bool {
+    matches!(
+        error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("3F000" | "42883" | "42P01" | "42704" | "42501")
+    )
+}
 impl App {
     pub async fn search(&self, a: &Actor, w: Uuid, request: SearchRequest) -> Result<SearchPage> {
         request.validate()?;
@@ -485,6 +496,7 @@ impl App {
     ) -> Result<SearchPage> {
         request.validate()?;
         request.query.q = request.query.q.map(|q| q.trim().to_owned());
+        let started = std::time::Instant::now();
         sqlx::query("SET LOCAL statement_timeout='1000ms'")
             .execute(&mut **tx)
             .await
@@ -509,9 +521,38 @@ impl App {
             },
             None,
         ));
-        let mut rows = store::search(tx, w, a.user.id, &request, &context, after)
+        let mut rows = store::search(tx, w, a.user.id, &request, &context, after.clone())
             .await
             .map_err(db_error)?;
+        let fuzzy_available = store::fuzzy_search_ready(tx).await.map_err(db_error)?;
+        let mut fuzzy_degraded = !fuzzy_available;
+        let mut notice = fuzzy_degraded.then(|| FUZZY_DEGRADED_NOTICE.to_owned());
+        let term = request.query.q.as_deref().unwrap_or("").trim();
+        if rows.is_empty()
+            && !term.is_empty()
+            && request.types.contains(&SearchEntity::Issue)
+            && fuzzy_available
+        {
+            let remaining = (1000i64 - started.elapsed().as_millis() as i64).max(1);
+            sqlx::query("SELECT set_config('statement_timeout',$1,true)")
+                .bind(format!("{remaining}ms"))
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            sqlx::query("SET LOCAL pg_trgm.word_similarity_threshold='0.4'")
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            match store::search_fuzzy_titles(tx, w, a.user.id, &request, &context, after).await {
+                Ok(fuzzy) => rows = fuzzy,
+                Err(error) if fuzzy_unavailable(&error) => {
+                    tracing::warn!(%error, "Fuzzy title fallback unavailable; returning exact and full-text results");
+                    fuzzy_degraded = true;
+                    notice = Some(FUZZY_DEGRADED_NOTICE.to_owned());
+                }
+                Err(error) => return Err(db_error(error)),
+            }
+        }
         let has_more = rows.len() > request.query.limit as usize;
         rows.truncate(request.query.limit as usize);
         let next_cursor = if has_more {
@@ -526,6 +567,13 @@ impl App {
         } else {
             None
         };
-        Ok(SearchPage{data:rows.into_iter().map(|r|r.hit).collect(),has_more,next_cursor,query_context:context,fuzzy_degraded:true,notice:Some("Exact keys and full-text search are available. Fuzzy title matching is not enabled in this increment.".into())})
+        Ok(SearchPage {
+            data: rows.into_iter().map(|r| r.hit).collect(),
+            has_more,
+            next_cursor,
+            query_context: context,
+            fuzzy_degraded,
+            notice,
+        })
     }
 }

@@ -87,7 +87,7 @@ fn hash(file: &mut File, expected: u64) -> Result<String, NativeError> {
     Ok(hex(&hash.finalize()))
 }
 
-pub(super) struct DownloadTarget {
+pub(crate) struct DownloadTarget {
     parent: File,
     temporary: CString,
     destination: CString,

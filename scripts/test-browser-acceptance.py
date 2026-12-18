@@ -104,7 +104,7 @@ class PreparationHarness:
         self.operations, self.groups = [], []
         self.fail_sql, self.fail_stop, self.displace_baseline = False, False, False
         self.fail_start, self.changed_worker, self.bad_block = False, False, False
-        self.sql = []
+        self.fallback_ready, self.sql = "t", []
 
     def owned_service(self, service, running=True, timeout=55):
         self.operations.append(("inspect", service))
@@ -115,8 +115,9 @@ class PreparationHarness:
     def owned_sql(self, statement, timeout):
         self.operations.append(("sql",))
         self.sql.append(statement)
-        if self.fail_sql:
+        if self.fail_sql and "INSERT INTO issues" in statement:
             raise RuntimeError("Mock fixture input failure")
+        return self.fallback_ready
 
     def dc(self, *arguments, timeout):
         self.operations.append(arguments)
@@ -1183,8 +1184,10 @@ class FixturePreparation(unittest.TestCase):
         self.assertEqual(result, manifest())
         self.assertTrue(harness.running)
         self.assertEqual(harness.operations[-2:], [("start", "worker"), ("inspect", "worker")])
-        self.assertEqual(len(harness.sql), 3)
-        for statement in harness.sql:
+        self.assertEqual(len(harness.sql), 4)
+        self.assertEqual(harness.sql[0], fixtures.fallback_ready_statement())
+        self.assertLess(harness.operations.index(("sql",)), harness.operations.index(("http", "POST", "/api/v1/setup")))
+        for statement in harness.sql[1:]:
             self.assertIn("SET LOCAL ROLE opentrack_migrator", statement)
             self.assertLess(statement.index("database authority mismatch"), statement.index("INSERT INTO issues"))
             self.assertIn("SET LOCAL opentrack.workspace_id='" + uid(1), statement)
@@ -1194,6 +1197,19 @@ class FixturePreparation(unittest.TestCase):
         self.assertEqual(sum(op[:2] == ("http", "DELETE") for op in harness.operations), 3)
         self.assertEqual(sum(op[0] == "run" for op in harness.operations), 6)
         self.assertNotIn("synthetic", json.dumps(result))
+
+    def test_fixture_requires_ready_fuzzy_search_fallback_before_setup(self):
+        statement = fixtures.fallback_ready_statement()
+        for marker in ("pg_trgm", "opentrack_trgm", "issues_title_trgm", "has_schema_privilege"):
+            self.assertIn(marker, statement)
+        harness = PreparationHarness()
+        harness.fallback_ready = "f"
+        with patch.object(fixtures, "Client", side_effect=harness.client), self.assertRaisesRegex(RuntimeError, "fallback is not ready"):
+            fixtures.prepare(harness, "synthetic-token", "synthetic-password", suite_deadline=time.monotonic() + 900)
+        self.assertTrue(harness.running)
+        self.assertEqual(harness.sql, [statement])
+        self.assertEqual(harness.operations, [
+            ("http", "GET", "/api/v1/setup/status"), ("inspect", "worker"), ("inspect", "database"), ("sql",)])
 
     def test_fresh_database_required_before_any_mutation_or_worker_control(self):
         harness = PreparationHarness()
@@ -1227,7 +1243,7 @@ class FixturePreparation(unittest.TestCase):
         with patch.object(fixtures, "Client", side_effect=harness.client), self.assertRaisesRegex(RuntimeError, "different worker"):
             fixtures.prepare(harness, "synthetic-token", "synthetic-password", suite_deadline=time.monotonic() + 900)
         self.assertFalse(any(op[0] == "start" for op in harness.operations))
-        self.assertEqual(harness.sql, [])
+        self.assertEqual(harness.sql, [fixtures.fallback_ready_statement()])
 
     def test_live_resource_failure_precedes_setup_and_all_mutations(self):
         harness = PreparationHarness()
@@ -1269,7 +1285,7 @@ class FixturePreparation(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bounded deadline"):
                 fixtures.prepare(harness, "synthetic-token", "synthetic-password", suite_deadline=1900)
         self.assertTrue(harness.running)
-        self.assertEqual(harness.sql, [])
+        self.assertEqual(harness.sql, [fixtures.fallback_ready_statement()])
         self.assertEqual(commands.call_args.args, ("start", "worker"))
         self.assertEqual(commands.call_args.kwargs["timeout"], 55)
 

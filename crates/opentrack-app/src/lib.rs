@@ -18,7 +18,11 @@ pub use attachments::{
 };
 mod comments;
 pub mod consumer;
+mod diagnostics;
 mod documents;
+pub use diagnostics::{
+    DiagnosticCheck, DiagnosticCounts, DiagnosticMarker, DiagnosticMigrations, WorkspaceDiagnostics,
+};
 mod graph;
 mod identity;
 mod invitations;

@@ -246,6 +246,8 @@ pub(crate) struct IssuePatch {
         crate::realtime::events,
         super::list_issues,
         super::issue_query::query,
+        super::issue_query::preview,
+        super::issue_query::export,
         super::get_issue,
         super::create_issue,
         super::update_issue,
@@ -295,6 +297,7 @@ pub(crate) struct IssuePatch {
         super::management::get_team_member,
         super::management::get_invitation,
         super::management::workspace_access,
+        super::management::diagnostics,
         super::workflows::workflow,
         super::workflows::statuses,
         super::workflows::status,
@@ -1062,5 +1065,87 @@ mod cycle_contract_tests {
                 .iter()
                 .any(|v| v == "redacted")
         );
+    }
+}
+
+#[cfg(test)]
+mod batch_one_contract_tests {
+    use super::openapi;
+    use serde_json::json;
+
+    #[test]
+    fn csv_export_and_diagnostics_routes_are_in_the_public_contract() {
+        let doc = openapi();
+        let paths = &doc["paths"];
+        let schemas = &doc["components"]["schemas"];
+
+        let preview = &paths["/api/v1/workspaces/{w}/issues/export/preview"]["post"];
+        assert_eq!(
+            preview["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/IssueExportRequest"
+        );
+        assert_eq!(
+            preview["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/IssueExportPreview"
+        );
+        assert_eq!(
+            preview["security"],
+            json!([{"cookieAuth":[],"csrfToken":[]},{"nativeBearer":[]}])
+        );
+        assert!(preview["responses"]["200"]["headers"]["Cache-Control"].is_object());
+
+        let export = &paths["/api/v1/workspaces/{w}/issues/export"]["post"];
+        assert_eq!(
+            export["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/IssueExportRequest"
+        );
+        let csv = &export["responses"]["200"]["content"]["text/csv; charset=utf-8"];
+        assert_eq!(csv["schema"]["type"], "string");
+        assert_eq!(
+            export["security"],
+            json!([{"cookieAuth":[],"csrfToken":[]},{"nativeBearer":[]}])
+        );
+        assert!(export["responses"]["200"]["headers"]["Cache-Control"].is_object());
+
+        let diagnostics = &paths["/api/v1/workspaces/{w}/diagnostics"]["get"];
+        assert_eq!(
+            diagnostics["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/WorkspaceDiagnostics"
+        );
+        assert!(
+            diagnostics["responses"]["200"]["headers"]
+                .get("ETag")
+                .is_none()
+        );
+        assert!(diagnostics["responses"].get("304").is_none());
+        for field in [
+            "generated_at",
+            "version",
+            "build",
+            "profile",
+            "checks",
+            "migrations",
+            "counts",
+            "open_problems",
+            "recent_errors",
+        ] {
+            assert!(
+                schemas["WorkspaceDiagnostics"]["properties"]
+                    .get(field)
+                    .is_some(),
+                "WorkspaceDiagnostics schema is missing {field}"
+            );
+        }
+        for schema in [
+            "DiagnosticCheck",
+            "DiagnosticMigrations",
+            "DiagnosticCounts",
+            "DiagnosticMarker",
+            "IssueExportRequest",
+            "IssueExportPreview",
+            "IssueExportColumn",
+        ] {
+            assert!(schemas.get(schema).is_some(), "missing schema {schema}");
+        }
     }
 }

@@ -204,18 +204,28 @@ fn project_narrative_request(method: Method, path: &str) -> bool {
     }
 }
 fn structured_query_request(method: Method, path: &str) -> bool {
-    matches!(
-        path.split('/').collect::<Vec<_>>().as_slice(),
-        [
-            "",
-            "api",
-            "v1",
-            "workspaces",
-            _,
-            "issues" | "search",
-            "query"
-        ]
-    ) && method == Method::Post
+    method == Method::Post
+        && matches!(
+            path.split('/').collect::<Vec<_>>().as_slice(),
+            [
+                "",
+                "api",
+                "v1",
+                "workspaces",
+                _,
+                "issues" | "search",
+                "query"
+            ] | [
+                "",
+                "api",
+                "v1",
+                "workspaces",
+                _,
+                "issues",
+                "export",
+                "preview"
+            ]
+        )
 }
 fn realtime_page_query(query: Option<&str>) -> bool {
     let Some(query) = query else {
@@ -311,6 +321,8 @@ fn workspace_route(method: Method, path: &[&str]) -> bool {
         ["access" | "bootstrap"] => method == Get,
         ["events", "page"] => method == Get,
         ["issues", "query"] | ["search", "query"] => method == Post,
+        ["issues", "export", "preview"] => method == Post,
+        ["diagnostics"] => method == Get,
         ["search"] | ["search", "suggestions"] => method == Get,
         ["views" | "saved-searches"] => matches!(method, Get | Post),
         ["views" | "saved-searches", object] => {
@@ -507,6 +519,116 @@ mod structured_issue_query_tests {
         }
     }
 }
+#[cfg(test)]
+mod workspace_export_and_diagnostics_tests {
+    use super::*;
+
+    fn request(method: Method, suffix: &str) -> ApiRequest {
+        ApiRequest {
+            expected_generation: "7".into(),
+            method,
+            path: format!("/api/v1/workspaces/00000000-0000-0000-0000-000000000001/{suffix}"),
+            query: None,
+            headers: BTreeMap::new(),
+            body: None,
+        }
+    }
+
+    #[test]
+    fn diagnostics_and_export_preview_are_exact_native_routes() {
+        for method in [
+            Method::Get,
+            Method::Post,
+            Method::Patch,
+            Method::Put,
+            Method::Delete,
+        ] {
+            assert_eq!(
+                request(method, "diagnostics").check().is_ok(),
+                method == Method::Get
+            );
+            assert_eq!(
+                request(method, "issues/export/preview").check().is_ok(),
+                method == Method::Post
+            );
+        }
+        for suffix in [
+            "diagnostics/",
+            "diagnostics/extra",
+            "diagnosticsx",
+            "Diagnostics",
+            "issues/export",
+            "issues/export/",
+            "issues/export/extra",
+            "issues/export/preview/",
+            "issues/export/preview/extra",
+            "issues/export/Preview",
+            "issues/Export/preview",
+            "issues/%65xport/preview",
+        ] {
+            for method in [
+                Method::Get,
+                Method::Post,
+                Method::Patch,
+                Method::Put,
+                Method::Delete,
+            ] {
+                assert!(
+                    request(method, suffix).check().is_err(),
+                    "Accepted {} {suffix}",
+                    method.as_str()
+                );
+            }
+        }
+        for (method, suffix) in [
+            (Method::Get, "diagnostics"),
+            (Method::Post, "issues/export/preview"),
+        ] {
+            let mut invalid = request(method, suffix);
+            invalid.path = invalid
+                .path
+                .replace("00000000-0000-0000-0000-000000000001", "not-a-uuid");
+            assert!(invalid.check().is_err());
+        }
+    }
+
+    #[test]
+    fn raw_csv_export_is_explicitly_denied_on_the_generic_broker() {
+        for method in [
+            Method::Get,
+            Method::Post,
+            Method::Patch,
+            Method::Put,
+            Method::Delete,
+        ] {
+            let raw = request(method, "issues/export");
+            assert!(!route_allowed(method, &raw.path));
+            assert!(raw.check().is_err());
+        }
+    }
+
+    #[test]
+    fn export_preview_is_body_only_and_uses_the_query_budget() {
+        let mut preview = request(Method::Post, "issues/export/preview");
+        preview.body = Some(serde_json::json!({"version":1}));
+        assert!(preview.check().is_ok());
+        for query in ["q=restricted", "cursor=opaque", "unknown=value", "q="] {
+            let mut value = request(Method::Post, "issues/export/preview");
+            value.query = Some(query.into());
+            assert!(value.check().is_err(), "{query:?}");
+        }
+        let overhead = serde_json::to_vec(&serde_json::json!({"value":""}))
+            .unwrap()
+            .len();
+        let mut at_limit = request(Method::Post, "issues/export/preview");
+        at_limit.body = Some(serde_json::json!({"value":"x".repeat(1024 * 1024 - overhead)}));
+        assert_eq!(at_limit.check().unwrap().body.unwrap().len(), 1024 * 1024);
+        let mut over_limit = request(Method::Post, "issues/export/preview");
+        over_limit.body = Some(serde_json::json!({"value":"x".repeat(1024 * 1024 - overhead + 1)}));
+        assert!(over_limit.check().is_err());
+    }
+}
+
 fn team_route(method: Method, path: &[&str]) -> bool {
     use Method::*;
     match path {
@@ -1293,6 +1415,21 @@ mod tests {
                     Method::Get,
                     "/api/v1/workspaces/00000000-0000-0000-0000-000000000001/events"
                 ));
+                continue;
+            }
+            // Raw CSV bytes are reserved for the dedicated native export
+            // download broker, never the generic renderer JSON broker.
+            if path == "/api/v1/workspaces/{w}/issues/export" {
+                let raw = "/api/v1/workspaces/00000000-0000-0000-0000-000000000001/issues/export";
+                for method in [
+                    Method::Get,
+                    Method::Post,
+                    Method::Patch,
+                    Method::Put,
+                    Method::Delete,
+                ] {
+                    assert!(!route_allowed(method, raw));
+                }
                 continue;
             }
             let mut concrete = path.clone();

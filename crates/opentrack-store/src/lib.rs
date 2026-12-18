@@ -4,7 +4,7 @@ mod planning_counts;
 mod realtime;
 pub use planning_counts::*;
 mod issue_query;
-pub use issue_query::list_issue_query;
+pub use issue_query::{list_issue_query, list_issue_query_ids, list_issue_query_limit};
 pub use realtime::*;
 mod cycles;
 pub use cycles::*;

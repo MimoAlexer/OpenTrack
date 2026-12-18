@@ -274,3 +274,228 @@ impl App {
         })
     }
 }
+
+mod export {
+    use crate::issue_query::{query_clock, validate_targets};
+    use crate::{App, db_error, issue_ordering};
+    use chrono::SecondsFormat;
+    use opentrack_domain::{
+        Actor, Error, ISSUE_EXPORT_MAX_ROWS, Issue, IssueExportPreview, IssueExportRequest,
+        IssueExportRow, IssueQuery, IssueQueryContext, IssueQuerySort, Result, issue_export_csv,
+    };
+    use opentrack_store as store;
+    use std::collections::{BTreeSet, HashMap};
+    use uuid::Uuid;
+
+    impl App {
+        async fn export_query(
+            &self,
+            tx: &mut store::Tx,
+            actor: &Actor,
+            workspace: Uuid,
+            request: &IssueExportRequest,
+        ) -> Result<(IssueQuery, IssueQueryContext)> {
+            let mut query = request.query();
+            query.validate()?;
+            if query.sort == IssueQuerySort::Manual {
+                query.q = query
+                    .q
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|q| !q.is_empty())
+                    .map(str::to_owned);
+            }
+            validate_targets(tx, actor, workspace, &query).await?;
+            if query.sort == IssueQuerySort::Manual {
+                let team = query.team_id.ok_or(Error::Internal)?;
+                let active: bool = sqlx::query_scalar(
+                    "SELECT archived_at IS NULL FROM teams WHERE workspace_id=$1 AND id=$2 FOR SHARE",
+                )
+                .bind(workspace)
+                .bind(team)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(db_error)?;
+                if !active {
+                    return Err(Error::Conflict(
+                        "Restore this team before using manual order".into(),
+                    ));
+                }
+                if let Some(progress) =
+                    issue_ordering::active(tx, actor, workspace, team, None).await?
+                {
+                    return Err(Error::IssueOrderMaintenance(vec![progress]));
+                }
+            }
+            let as_of = query_clock(tx, &query.timezone).await?;
+            let context = IssueQueryContext {
+                timezone: query.timezone.clone(),
+                as_of,
+            };
+            Ok((query, context))
+        }
+
+        pub async fn preview_issue_export(
+            &self,
+            actor: &Actor,
+            workspace: Uuid,
+            request: IssueExportRequest,
+        ) -> Result<IssueExportPreview> {
+            request.validate()?;
+            let mut tx = self.scoped(actor, workspace, false).await?;
+            let (query, context) = self
+                .export_query(&mut tx, actor, workspace, &request)
+                .await?;
+            let flat = query.flat_filter();
+            let ids = store::list_issue_query_ids(
+                &mut tx,
+                workspace,
+                actor.user.id,
+                &flat,
+                None,
+                query.filter.as_ref().map(|filter| (filter, &context)),
+                (ISSUE_EXPORT_MAX_ROWS + 1) as i64,
+            )
+            .await
+            .map_err(db_error)?;
+            let exceeds_limit = ids.len() > ISSUE_EXPORT_MAX_ROWS;
+            let count = ids.len().min(ISSUE_EXPORT_MAX_ROWS) as u64;
+            tx.commit().await.map_err(db_error)?;
+            Ok(IssueExportPreview {
+                count,
+                limit: ISSUE_EXPORT_MAX_ROWS as u64,
+                exceeds_limit,
+                headers: request
+                    .columns
+                    .iter()
+                    .map(|column| column.header().to_owned())
+                    .collect(),
+                columns: request.columns,
+            })
+        }
+
+        pub async fn export_issues(
+            &self,
+            actor: &Actor,
+            workspace: Uuid,
+            request: IssueExportRequest,
+        ) -> Result<String> {
+            request.validate()?;
+            let mut tx = self.scoped(actor, workspace, false).await?;
+            let (query, context) = self
+                .export_query(&mut tx, actor, workspace, &request)
+                .await?;
+            let flat = query.flat_filter();
+            let issues = store::list_issue_query_limit(
+                &mut tx,
+                workspace,
+                actor.user.id,
+                &flat,
+                None,
+                query.filter.as_ref().map(|filter| (filter, &context)),
+                (ISSUE_EXPORT_MAX_ROWS + 1) as i64,
+            )
+            .await
+            .map_err(db_error)?;
+            if issues.len() > ISSUE_EXPORT_MAX_ROWS {
+                return Err(Error::Invalid(format!(
+                    "This CSV export is limited to {ISSUE_EXPORT_MAX_ROWS} issues. Narrow the filters and try again."
+                )));
+            }
+            let rows = self.export_rows(&mut tx, actor, workspace, &issues).await?;
+            tx.commit().await.map_err(db_error)?;
+            Ok(issue_export_csv(&request.columns, &rows))
+        }
+
+        async fn export_rows(
+            &self,
+            tx: &mut store::Tx,
+            actor: &Actor,
+            workspace: Uuid,
+            issues: &[Issue],
+        ) -> Result<Vec<IssueExportRow>> {
+            if issues.is_empty() {
+                return Ok(Vec::new());
+            }
+            let status_ids: Vec<Uuid> = issues
+                .iter()
+                .map(|issue| issue.status_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let team_ids: Vec<Uuid> = issues
+                .iter()
+                .map(|issue| issue.team_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            // Both lookups use the same current visibility rule as issue selection.
+            // A hidden private team can therefore never leak its name or key via a
+            // status or team column.
+            let statuses: HashMap<Uuid, String> = sqlx::query_as(
+            "SELECT s.id,s.name FROM workflow_statuses s JOIN teams t ON t.workspace_id=s.workspace_id AND t.id=s.team_id WHERE s.workspace_id=$1 AND s.id=ANY($2) AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=$3))",
+        )
+        .bind(workspace)
+        .bind(&status_ids)
+        .bind(actor.user.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+            let teams: HashMap<Uuid, String> = sqlx::query_as(
+            "SELECT t.id,t.key FROM teams t WHERE t.workspace_id=$1 AND t.id=ANY($2) AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=$3))",
+        )
+        .bind(workspace)
+        .bind(&team_ids)
+        .bind(actor.user.id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+            issues
+                .iter()
+                .map(|issue| {
+                    let team = teams.get(&issue.team_id).ok_or(Error::Internal)?;
+                    let status = statuses.get(&issue.status_id).ok_or(Error::Internal)?;
+                    let mut labels = issue
+                        .labels
+                        .iter()
+                        .map(|label| label.name.as_str())
+                        .collect::<Vec<_>>();
+                    labels.sort_unstable();
+                    Ok(IssueExportRow {
+                        id: issue.id.to_string(),
+                        key: issue.key.clone(),
+                        team: team.clone(),
+                        title: issue.title.clone(),
+                        description: issue.description.clone(),
+                        status: status.clone(),
+                        priority: issue.priority.to_string(),
+                        assignee: issue
+                            .assignee
+                            .as_ref()
+                            .map(|assignee| assignee.display_name.clone())
+                            .unwrap_or_default(),
+                        labels: labels.join("; "),
+                        estimate: issue
+                            .estimate
+                            .map(|value| value.to_string())
+                            .unwrap_or_default(),
+                        due_date: issue
+                            .due_date
+                            .map(|value| value.to_string())
+                            .unwrap_or_default(),
+                        created_at: issue
+                            .created_at
+                            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                        updated_at: issue
+                            .updated_at
+                            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                    })
+                })
+                .collect()
+        }
+    }
+}

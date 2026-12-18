@@ -61,9 +61,33 @@ pub async fn search(
     context: &opentrack_domain::IssueQueryContext,
     after: Option<SearchPosition>,
 ) -> Result<Vec<RankedSearchHit>, sqlx::Error> {
-    use opentrack_domain::{SearchEntity, SearchHit};
     let mut sql = build_search(w, user, request, context, after, false)?;
-    let rows = sql.build().fetch_all(&mut **tx).await?;
+    map_search_rows(sql.build().fetch_all(&mut **tx).await?)
+}
+
+/// Bounded typo fallback on issue titles only. Callers run this only when the
+/// ordinary search returned no rows and must preserve the same ACL, filters,
+/// workspace and timeout budget.
+pub async fn search_fuzzy_titles(
+    tx: &mut Tx,
+    w: Uuid,
+    user: Uuid,
+    request: &opentrack_domain::SearchRequest,
+    context: &opentrack_domain::IssueQueryContext,
+    after: Option<SearchPosition>,
+) -> Result<Vec<RankedSearchHit>, sqlx::Error> {
+    let mut sql = build_fuzzy_titles(w, user, request, context, after)?;
+    map_search_rows(sql.build().fetch_all(&mut **tx).await?)
+}
+
+/// True only when trusted pg_trgm is installed in its migration-owned schema,
+/// the serving role may use it and this schema's title index is valid.
+pub async fn fuzzy_search_ready(tx: &mut Tx) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_trgm' AND n.nspname='opentrack_trgm') AND EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname='opentrack_trgm' AND has_schema_privilege(current_user,n.oid,'USAGE')) AND EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relname='issues_title_trgm' AND n.nspname=current_schema() AND i.indisvalid AND i.indisready)").fetch_one(&mut **tx).await
+}
+
+fn map_search_rows(rows: Vec<PgRow>) -> Result<Vec<RankedSearchHit>, sqlx::Error> {
+    use opentrack_domain::{SearchEntity, SearchHit};
     rows.into_iter()
         .map(|r| {
             let kind: String = r.try_get("kind")?;
@@ -134,6 +158,49 @@ fn build_search(
             sql.push(" UNION ALL ");
         }
         sql.push("SELECT p.id,p.team_id,'project'::text AS kind,NULL::text AS key,p.name AS title,left(coalesce(d.plain_text,''),240) AS snippet,0::integer AS exact,round(ts_rank_cd(p.search_document||coalesce(d.search_document,''::tsvector),input.terms)*1000000)::bigint AS rank FROM projects p JOIN teams t ON t.workspace_id=p.workspace_id AND t.id=p.team_id LEFT JOIN documents d ON d.workspace_id=p.workspace_id AND d.project_id=p.id AND d.deleted_at IS NULL CROSS JOIN input WHERE p.workspace_id=").push_bind(w).push(" AND p.archived_at IS NULL AND t.archived_at IS NULL AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=").push_bind(user).push(")) AND (p.search_document||coalesce(d.search_document,''::tsvector))@@input.terms");
+    }
+    sql.push(") SELECT * FROM hits");
+    if let Some(after) = after {
+        sql.push(" WHERE (-exact,-rank,kind,id)>(")
+            .push_bind(-after.exact)
+            .push(",")
+            .push_bind(-after.rank)
+            .push(",")
+            .push_bind(after.kind)
+            .push(",")
+            .push_bind(after.id)
+            .push(")");
+    }
+    sql.push(" ORDER BY exact DESC,rank DESC,kind,id LIMIT ")
+        .push_bind(request.query.limit + 1);
+    Ok(sql)
+}
+
+fn build_fuzzy_titles(
+    w: Uuid,
+    user: Uuid,
+    request: &opentrack_domain::SearchRequest,
+    context: &opentrack_domain::IssueQueryContext,
+    after: Option<SearchPosition>,
+) -> Result<sqlx::QueryBuilder<sqlx::Postgres>, sqlx::Error> {
+    use sqlx::{Postgres, QueryBuilder};
+    let term = request.query.q.as_deref().unwrap_or("").trim();
+    let mut sql = QueryBuilder::<Postgres>::new("WITH input AS (SELECT ");
+    sql.push_bind(term.to_owned())
+        .push("::text AS term), query_clock AS (SELECT ")
+        .push_bind(context.as_of)
+        .push("::timestamptz AS as_of,")
+        .push_bind(context.timezone.clone())
+        .push("::text AS timezone), hits AS (SELECT i.id,i.team_id,'issue'::text AS kind,t.key||'-'||i.number AS key,i.title,left(i.description,240) AS snippet,0::integer AS exact,round(opentrack_trgm.word_similarity(input.term,i.title)*1000000)::bigint AS rank FROM issues i JOIN teams t ON t.workspace_id=i.workspace_id AND t.id=i.team_id CROSS JOIN input CROSS JOIN query_clock WHERE i.workspace_id=").push_bind(w)
+        .push(" AND i.deleted_at IS NULL AND i.archived_at IS NULL AND t.archived_at IS NULL AND (NOT t.private OR EXISTS(SELECT 1 FROM team_members tm WHERE tm.workspace_id=t.workspace_id AND tm.team_id=t.id AND tm.user_id=").push_bind(user)
+        .push(")) AND i.title OPERATOR(opentrack_trgm.%>) input.term");
+    if let Some(team) = request.query.team_id {
+        sql.push(" AND i.team_id=").push_bind(team);
+    }
+    if let Some(node) = &request.query.filter {
+        sql.push(" AND (");
+        crate::issue_query::push_node(&mut sql, node)?;
+        sql.push(")");
     }
     sql.push(") SELECT * FROM hits");
     if let Some(after) = after {

@@ -5,6 +5,7 @@ use opentrack_desktop::{
     },
     auth::{BeginReply, BeginRequest},
     credentials::SystemVault,
+    exports::{ExportDownloadReply, ExportDownloadRequest},
     links::DocumentLinkRequest,
     persistence::Persistence,
     protocol::{ApiRequest, NativeError},
@@ -141,6 +142,30 @@ async fn attachment_download(
         .await
 }
 #[tauri::command]
+async fn issue_export_download(
+    app: AppHandle,
+    native: Native<'_>,
+    request: ExportDownloadRequest,
+) -> Result<ExportDownloadReply, NativeError> {
+    native
+        .download_issue_export(request, move |filename| async move {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            app.dialog()
+                .file()
+                .set_title("Save CSV export from OpenTrack")
+                .set_file_name(filename)
+                .save_file(move |path| {
+                    let _ = send.send(path);
+                });
+            receive
+                .await
+                .ok()
+                .flatten()
+                .and_then(|path| path.into_path().ok())
+        })
+        .await
+}
+#[tauri::command]
 async fn open_document_link(request: DocumentLinkRequest) -> Result<(), NativeError> {
     open_browser(request.checked().map_err(|_| NativeError::invalid())?)
 }
@@ -227,6 +252,7 @@ fn main() {
             attachment_upload,
             attachment_cancel,
             attachment_download,
+            issue_export_download,
             issue_link_read,
             issue_link_dismiss
         ])

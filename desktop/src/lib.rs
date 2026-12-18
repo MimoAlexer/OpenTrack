@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod auth;
 pub mod credentials;
+pub mod exports;
 pub mod links;
 pub mod persistence;
 pub mod protocol;
